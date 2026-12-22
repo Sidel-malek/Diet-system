@@ -1,372 +1,314 @@
-from flask import Flask, request, render_template, jsonify, session
+import ast
+import html
+import os
+import re
+from pathlib import Path
+
 import joblib
-import pandas as pd
-import requests
-from sklearn.preprocessing import StandardScaler
 import numpy as np
-from sklearn.neighbors import NearestNeighbors
+import pandas as pd
+from dotenv import load_dotenv
+from flask import Flask, redirect, render_template, request, session, url_for
 from sklearn.feature_extraction.text import CountVectorizer
 
-
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / '.env')
 
 app = Flask(__name__)
-app.secret_key = 'malek key'  # Required for session management
+app.secret_key = os.environ.get('SECRET_KEY')
+if not app.secret_key:
+    raise RuntimeError(
+        "SECRET_KEY is missing. Copy .env.example to .env and set a random value."
+    )
+app.config.update(
+    MAX_CONTENT_LENGTH=64 * 1024,
+    SESSION_COOKIE_SAMESITE='Lax',
+    # Set COOKIE_SECURE=1 once the site is served over HTTPS.
+    SESSION_COOKIE_SECURE=os.environ.get('COOKIE_SECURE') == '1',
+)
 
-more_details_button = False
+# ---------------------------------------------------------------------------
+# Data and models
+# ---------------------------------------------------------------------------
 
-vectorizer = CountVectorizer(tokenizer=lambda x: x.split(", "), lowercase=True)
+# Nearest recipes by ingredients, and nearest recipes by content + nutrition
+model_nn = joblib.load(BASE_DIR / 'models/nn_supervised_model_.pkl')
+knn_similar = joblib.load(BASE_DIR / 'models/knn_unsupervised_model_.pkl')
+preprocessor_similar = joblib.load(BASE_DIR / 'models/unsupervised_preprossesor_.pkl')
+
+data = pd.read_csv(BASE_DIR / 'data/cleaned_recipes_.csv')
+data_health = data[data['HealthStatus'] == 'Healthy']
+
+# Must stay identical to the vectorizer model_nn was trained with.
+vectorizer = CountVectorizer(tokenizer=lambda x: x.split(", "), token_pattern=None, lowercase=True)
+vectorizer.fit(data['RecipeIngredientParts'])
+
+MACRO_COLUMNS = ['Calories', 'ProteinContent', 'FatContent', 'CarbohydrateContent']
+
+# Per-meal limits, same values as the HealthStatus label. Carbohydrates are left
+# out: the label's 50 g limit contradicts a diet with 60% of calories from carbs.
+MEAL_LIMITS = {
+    'FatContent': 35,
+    'SaturatedFatContent': 20,
+    'CholesterolContent': 100,
+    'SodiumContent': 1500,
+    'SugarContent': 20,
+}
+# Categories labelled as breakfast/lunch/dinner that are not actually meals
+NOT_A_MEAL = ['Bar Cookie', 'Salad Dressings', 'Spaghetti Sauce',
+              'Frozen Desserts', 'Desserts Fruit', 'Tarts']
+# The dataset also contains recipes for animals
+PET_FOOD = r"\b(?:dog|cat|pet|puppy|kitty) (?:food|treats?|biscuits?|cookies?)\b|\bfor (?:dogs|cats|pets)\b"
 
 
-# Load the pre-trained KNN model for supervised
-model_nn = joblib.load('models/nn_supervised_model_.pkl')
-# Load the vectorizer
-#vectorizer = joblib.load('models/supervise_vectorizer_.pkl')
-
-# Load the pre-trained KNN model  for unsupervised
-knn_similar =joblib.load('models/knn_unsupervised_model_.pkl')
-  
-preprocessor_similar =joblib.load('models/unsupervised_preprossesor_.pkl')
-
-#scaler = joblib.load('scaler_diet.pkl')
-kmeans = joblib.load('models/kmeans_diet.pkl')
+def build_meal_pool(meal_type):
+    keep = (data['MealType'] == meal_type) & ~data['RecipeCategory'].isin(NOT_A_MEAL)
+    keep &= ~data['Name'].str.contains(PET_FOOD, case=False, regex=True)
+    for column, limit in MEAL_LIMITS.items():
+        keep &= data[column] <= limit
+    return data[keep]
 
 
-# Load the dataset
-data = pd.read_csv('data/cleaned_recipes_.csv')
-data_health = data[data['HealthStatus']=='Healthy']
-
-vectorizer.fit_transform(data['RecipeIngredientParts'])
+MEAL_POOLS = {meal: build_meal_pool(meal) for meal in ('Breakfast', 'Dinner_Lunch')}
 
 
-def fetch_image(recipe_name , ingredients):
-    url = "https://cse.google.com/cse.js?cx=b604b290643ae4f55"
-    API_KEY = "AIzaSyCcPP5R23o7DdTVxCdLvBIwXKqm_ullXG4"
-    SEARCH_ENGINE_ID = "b604b290643ae4f55"
+# ---------------------------------------------------------------------------
+# Display helpers
+# ---------------------------------------------------------------------------
 
-    search_query = f"{recipe_name} {ingredients}"
+@app.template_filter('clean')
+def clean_text(value):
+    """The dataset contains HTML entities such as '&amp;'."""
+    return html.unescape(str(value))
 
-    params = {
-        "q": search_query,
-        "cx": SEARCH_ENGINE_ID,
-        "key": API_KEY,
-        "searchType": "image",
-        "num": 1
-    }
 
+def parse_list(value):
+    """Turn a stored "['a', 'b']" string into a real list."""
     try:
-        # Effectuer la requête
-        response = requests.get(url, params=params)
+        parsed = ast.literal_eval(value)
+    except (ValueError, SyntaxError, TypeError):
+        return [value] if isinstance(value, str) and value else []
+    return [str(item) for item in parsed] if isinstance(parsed, (list, tuple)) else [str(parsed)]
 
-        # Vérifier le code de statut HTTP
-        if response.status_code != 200:
-            print(f"Erreur HTTP: {response.status_code}")
-            print(f"Message: {response.text}")
-            return None
 
-        # Vérifier si la réponse contient du JSON
-        try:
-            data = response.json()
-        except requests.exceptions.JSONDecodeError:
-            print("Erreur : La réponse ne contient pas de JSON valide.")
-            print(f"Contenu brut de la réponse : {response.text}")
-            return None
+def render_home(status=200, **context):
+    recipes = data_health.sample(n=6).to_dict('records')
+    return render_template('index.html', recipes=recipes, **context), status
 
-        # Vérifier si des résultats existent dans le JSON
-        if "items" in data and len(data["items"]) > 0:
-            image_url = data["items"][0]["link"]  # URL de la première image
-            return image_url
-        else:
-            print("Aucune image trouvée pour cette recette.")
-            return None
-
-    except requests.RequestException as e:
-        print(f"Erreur de requête : {e}")
-        return None
 
 @app.route('/')
 def home():
-    global recipes_limited
-    recipes_limited = data_health.sample(n=6)
-    return render_template("index.html", recipes=recipes_limited.to_dict("records"))
+    return render_home()
 
 
+# ---------------------------------------------------------------------------
+# Similar recipes
+# ---------------------------------------------------------------------------
 
-
-@app.route("/recommend/<int:recipe_id>")
+@app.route('/recommend/<int:recipe_id>')
 def recommend(recipe_id):
+    """Recommend similar recipes based on the selected recipe ID."""
+    positions = np.flatnonzero(data['RecipeId'] == recipe_id)
+    if not len(positions):
+        return "Recipe not found", 404
+    selected = positions[0]
+
+    features = preprocessor_similar.transform(data.iloc[[selected]])
+    _, indices = knn_similar.kneighbors(features, n_neighbors=11)
+    # The closest neighbour is normally the recipe itself: leave it out.
+    similar = [i for i in indices[0] if i != selected][:10]
+
+    return render_template(
+        'recommendations.html',
+        selected_recipe=data.iloc[selected].to_dict(),
+        recommendations=data.iloc[similar].to_dict('records'),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Health estimate from ingredients
+# ---------------------------------------------------------------------------
+
+HEALTH_NEIGHBORS = 50
+HEALTHY_FROM = 0.65
+UNHEALTHY_UP_TO = 0.45
+
+
+def split_ingredients(text):
+    """Return (known, unknown) ingredients typed by the user."""
+    items = [re.sub(r'\s+', ' ', item).strip().lower() for item in re.split(r'[,;\n]', text)]
+    items = list(dict.fromkeys(item for item in items if item))
+    known = [item for item in items if item in vectorizer.vocabulary_]
+    unknown = [item for item in items if item not in vectorizer.vocabulary_]
+    return known, unknown
+
+
+def estimate_health(known):
+    """Share of healthy recipes among those with the most similar ingredients.
+
+    This is an estimate: ingredients alone say nothing about quantities.
     """
-    Recommend similar recipes based on the selected recipe ID.
-    """
-    # Find the index of the selected recipe in the dataset
-    selected_indexes = data.index[data["RecipeId"] == recipe_id].tolist()
+    vector = vectorizer.transform([', '.join(known)])
+    _, indices = model_nn.kneighbors(vector, n_neighbors=HEALTH_NEIGHBORS)
+    share = float((data['HealthStatus'].iloc[indices[0]] == 'Healthy').mean())
+    if share >= HEALTHY_FROM:
+        label = 'Probably healthy'
+    elif share <= UNHEALTHY_UP_TO:
+        label = 'Probably unhealthy'
+    else:
+        label = 'Uncertain'
+    return label, round(share * 100), [int(i) for i in indices[0][:6]]
 
-    if not selected_indexes:
-        return "Recipe not found", 404  # Handle the case when no recipe matches the given ID
-
-    selected_index = selected_indexes[0]
-
-    # Find the row for the selected recipe
-    recipe_row = data.iloc[selected_index]
-    recipe_row['Images'] = fetch_image(recipe_row['Name'],recipe_row['RecipeIngredientParts'])
-    # Find similar recipes using the k-NN model
-    distances, indices = knn_similar.kneighbors(preprocessor_similar.transform(data.iloc[[selected_index]]), n_neighbors=10)
-
-    # Get the recommended recipes
-    similar_recipes = data.iloc[indices[0]].to_dict("records")
-    # Fetch images for each of the recommended recipes
-    for recipe in similar_recipes:
-        # Fetch the image URL for each recommended recipe
-        recipe_name = recipe['Name']
-        ingredients = recipe['RecipeIngredientParts']  # Join ingredients if it's a list
-        recipe['Images'] = fetch_image(recipe_name, ingredients)  # Add image URL to the recipe dict
-    return render_template("recommendations.html", selected_recipe=recipe_row, recommendations=similar_recipes)
-
-
-################################################################################################
 
 @app.route('/predict', methods=['POST'])
 def predict():
-    ingredients = request.form['ingredients']
-    user_vector = vectorizer.transform([ingredients])
-    prediction = "Healthy"
-    
-    # Get the most similar recipe indices
-    _, indices = model_nn.kneighbors(user_vector)
-    
-    top_5_indices = [int(index) for index in indices[0][:6]]  # Convert to Python int
-    session['remaining_recipes'] = top_5_indices  # Save indices in session
-    session['prediction'] = prediction  # Save prediction in session for reuse
+    ingredients = request.form.get('ingredients', '')
+    known, unknown = split_ingredients(ingredients)
+    if not known:
+        return render_home(
+            400,
+            ingredients=ingredients,
+            error="None of these ingredients were recognised. Use English names "
+                  "separated by commas, e.g. chicken, rice, broccoli.",
+        )
 
-    return get_recipe(prediction)
-
-
+    label, share, recipes = estimate_health(known)
+    session['remaining_recipes'] = recipes
+    session['prediction'] = {'label': label, 'share': share}
+    return show_recipe(ingredients=ingredients, unknown=unknown)
 
 
 @app.route('/next_recipe', methods=['POST'])
 def next_recipe():
-    prediction = session.get('prediction', 'Unknown')  # Retrieve stored prediction
-    return get_recipe(prediction)
-
-#############################################################################################
-
-def calculate_macronutrients(daily_calories):
-    protein = (daily_calories * 0.15) / 4
-    fat = (daily_calories * 0.25) / 9
-    carbs = (daily_calories * 0.60) / 4
-    return protein, fat, carbs
+    if not session.get('remaining_recipes') or 'prediction' not in session:
+        return redirect(url_for('home'))
+    # Move the recipe that was just shown to the end of the list
+    recipes = session['remaining_recipes']
+    session['remaining_recipes'] = recipes[1:] + recipes[:1]
+    return show_recipe()
 
 
-#Fonction pour calculer les besoins caloriques journaliers (formule de Mifflin-St Jeor)
-def calculate_daily_calories(weight, height, age, sex, goal_weight):
-    if sex == 'male':
-        bmr = 10 * weight + 6.25 * height - 5 * age + 5
-    else:
-        bmr = 10 * weight + 6.25 * height - 5 * age - 161
-    daily_calories = bmr + (goal_weight - weight) * 500 / abs(goal_weight - weight if goal_weight != weight else 1)
-    return daily_calories
+def show_recipe(**context):
+    recipe = data.iloc[session['remaining_recipes'][0]]
+    details = {
+        'Name': recipe['Name'],
+        'CookTime': recipe['CookTime'],
+        'RecipeCategory': recipe['RecipeCategory'],
+        'RecipeIngredientParts': recipe['RecipeIngredientParts'],
+        'RecipeIngredientQuantities': ', '.join(parse_list(recipe['RecipeIngredientQuantities'])),
+        'AggregatedRating': f"{recipe['AggregatedRating']:.1f}",
+        'RecipeServings': int(recipe['RecipeServings']),
+        'HealthStatus': recipe['HealthStatus'],
+        'Instructions': parse_list(recipe['RecipeInstructions']),
+    }
+    return render_home(prediction=session['prediction'], recipe_details=details, **context)
 
-# Calculer les besoins en macronutriments
-def calculate_macronutrients(daily_calories):
-    protein_percentage = 0.15  # 15% des calories
-    fat_percentage = 0.25      # 25% des calories
-    carb_percentage = 0.60     # 60% des calories
-    
-    protein_grams = (daily_calories * protein_percentage) / 4
-    fat_grams = (daily_calories * fat_percentage) / 9
-    carb_grams = (daily_calories * carb_percentage) / 4
-    
-    return protein_grams, fat_grams, carb_grams
 
-# Répartition des calories entre les repas
-def distribute_calories(daily_calories):
-    breakfast_calories = daily_calories * 0.25
-    lunch_calories = daily_calories * 0.40
-    dinner_calories = daily_calories * 0.35
-    return breakfast_calories, lunch_calories, dinner_calories
+# ---------------------------------------------------------------------------
+# Diet calculator
+# ---------------------------------------------------------------------------
 
-import pandas as pd
+ACTIVITY_FACTORS = {
+    'sedentary': 1.2,
+    'light': 1.375,
+    'moderate': 1.55,
+    'active': 1.725,
+}
+MIN_CALORIES = {'male': 1500, 'female': 1200}
+MIN_HEALTHY_BMI = 18.5
+MEAL_SHARES = {'breakfast': 0.25, 'lunch': 0.40, 'dinner': 0.35}
 
-def get_user_input():
-    """Demande les informations nécessaires à l'utilisateur."""
-    print("\nVeuillez fournir les informations suivantes :")
-    try:
-        weight = float(input("Votre poids actuel (kg) : "))
-        height = float(input("Votre taille (cm) : "))
-        age = int(input("Votre âge (ans) : "))
-        sex = input("Votre sexe (Homme/Femme) : ").strip().lower()
-        if sex not in ['homme', 'femme']:
-            raise ValueError("Sexe invalide. Veuillez entrer 'Homme' ou 'Femme'.")
-        goal_weight = float(input("Votre poids objectif (kg) : "))
-    except ValueError as e:
-        print(f"Erreur : {e}. Veuillez recommencer.")
-        return get_user_input()
-    
-    return weight, height, age, sex, goal_weight
 
-# Filtrer les recettes par type de repas
-def get_recipes_for_meal(meal_type, recipes):
-    return recipes[recipes['MealType'] == meal_type]
+def parse_diet_form(form):
+    """Validate the form. Raises ValueError with a message for the user."""
+    def number(name, label, low, high):
+        try:
+            value = float(form.get(name, ''))
+        except ValueError:
+            raise ValueError(f"{label} must be a number.") from None
+        if not low <= value <= high:  # also rejects nan
+            raise ValueError(f"{label} must be between {low} and {high}.")
+        return value
+
+    weight = number('weight', 'Current weight (kg)', 30, 300)
+    height = number('height', 'Height (cm)', 120, 230)
+    age = number('age', 'Age', 18, 100)
+    goal_weight = number('goal_weight', 'Goal weight (kg)', 30, 300)
+    sex = form.get('sex')
+    if sex not in MIN_CALORIES:
+        raise ValueError("Please select a gender.")
+    activity = form.get('activity')
+    if activity not in ACTIVITY_FACTORS:
+        raise ValueError("Please select an activity level.")
+
+    lowest_goal = MIN_HEALTHY_BMI * (height / 100) ** 2
+    if goal_weight < weight and goal_weight < lowest_goal:
+        raise ValueError(
+            f"This goal is below the healthy range for your height (about {np.ceil(lowest_goal):.0f} kg "
+            "minimum). Please choose a higher goal or talk to a health professional."
+        )
+    return weight, height, age, sex, activity, goal_weight
+
+
+def calculate_daily_calories(weight, height, age, sex, activity, goal_weight):
+    """Mifflin-St Jeor x activity, +/- 500 kcal, never below the minimum.
+
+    Returns (calories, whether the minimum was applied).
+    """
+    bmr = 10 * weight + 6.25 * height - 5 * age + (5 if sex == 'male' else -161)
+    calories = bmr * ACTIVITY_FACTORS[activity] + 500 * np.sign(goal_weight - weight)
+    minimum = MIN_CALORIES[sex]
+    return max(float(calories), minimum), bool(calories < minimum)
+
+
+def calculate_macronutrients(calories):
+    """Grams of protein (15%), fat (25%) and carbohydrates (60%)."""
+    return calories * 0.15 / 4, calories * 0.25 / 9, calories * 0.60 / 4
+
+
+def recommend_meals(meal_type, calories, exclude=(), count=5):
+    """Recipes whose calories and macros are closest to the target, in proportion."""
+    pool = MEAL_POOLS[meal_type]
+    # Same order as MACRO_COLUMNS: calories, protein, fat, carbohydrates
+    target = np.array([calories, *calculate_macronutrients(calories)])
+    distances = (((pool[MACRO_COLUMNS].to_numpy() - target) / target) ** 2).sum(axis=1)
+    distances[pool['RecipeId'].isin(exclude).to_numpy()] = np.inf
+    return pool.iloc[np.argsort(distances)[:count]].to_dict('records')
 
 
 @app.route('/diet', methods=['GET', 'POST'])
-def dietObjectif():
-    # Obtenir les informations utilisateur
-    if request.method == 'POST':
-        # Récupérer les informations utilisateur
-        weight = float(request.form['weight'])
-        height = float(request.form['height'])
-        age = int(request.form['age'])
-        sex = request.form['sex']
-        goal_weight = float(request.form['goal_weight'])
+def diet():
+    if request.method == 'GET':
+        return render_template('diet.html', form={})
 
-        # Calcul des besoins caloriques et macronutriments
-        daily_calories = calculate_daily_calories(weight, height, age, sex, goal_weight)
+    try:
+        profile = parse_diet_form(request.form)
+    except ValueError as error:
+        return render_template('diet.html', form=request.form, error=str(error)), 400
 
-        protein_grams, fat_grams, carb_grams = calculate_macronutrients(daily_calories)
+    daily_calories, minimum_applied = calculate_daily_calories(*profile)
+    protein, fat, carbs = calculate_macronutrients(daily_calories)
 
-        # Distribution des calories par repas
-        breakfast_calories, lunch_calories, dinner_calories = distribute_calories(daily_calories)
-        breakfast_macros = calculate_macronutrients(breakfast_calories)
-        lunch_macros = calculate_macronutrients(lunch_calories)
-        dinner_macros = calculate_macronutrients(dinner_calories)
-
-        # Initialisation des listes de recettes
-        breakfast_recipes = []
-        lunch_recipes = []
-        dinner_recipes = []
-
-        # Recommandations par repas
-        for meal, calories, recipes , contentmacros in zip(['Breakfast', 'Lunch', 'Dinner'], [breakfast_calories, lunch_calories, dinner_calories], [breakfast_recipes, lunch_recipes, dinner_recipes],[breakfast_macros,lunch_macros,dinner_macros ]):
-            print(f"{meal.capitalize()}")
-            print("-" * 80)
-        
-            if meal == 'Lunch' or meal == 'Dinner':
-                meal_ = 'Dinner_Lunch'
-            else:
-                meal_ = 'Breakfast'
-            
-            query = np.array([[calories] + list(contentmacros)])
-            cluster = kmeans.predict(query)[0]
-            data['Cluster'] = kmeans.predict(data[['Calories', 'FatContent', 'ProteinContent', 'CarbohydrateContent']])
-            
-            meal_recipes = get_recipes_for_meal(meal_, data)
-
-            if meal_recipes.empty:
-                print(f"Aucune recette trouvée pour {meal}.\n")
-                continue
-
-            # Recommander des recettes pour le cluster et afficher les résultats
-            cluster_recipes = meal_recipes[meal_recipes['Cluster'] == cluster]
-
-            # Appliquer KNN pour trouver les recettes les plus proches
-            knn_diet = NearestNeighbors(n_neighbors=5)
-            knn_diet.fit(cluster_recipes[['Calories', 'FatContent', 'ProteinContent', 'CarbohydrateContent']].values)
-    
-            distances, indices = knn_diet.kneighbors(query)
-
-            # Extraire les recettes recommandées
-            recommended_recipes = cluster_recipes.iloc[indices[0]]
-            recipes.extend(recommended_recipes.to_dict(orient='records'))
-
-        # Rendu de la page avec toutes les recettes
-        return render_template(
-            "diet.html",
-            daily_calories=round(daily_calories, 2),
-            protein_grams=round(protein_grams, 2),
-            fat_grams=round(fat_grams, 2),
-            carb_grams=round(carb_grams, 2),
-            formatted_macronutrients=f"""
-                Besoins journaliers en macronutriments :
-                - Protéines : {round(protein_grams, 2)} g
-                - Graisses : {round(fat_grams, 2)} g
-                - Glucides : {round(carb_grams, 2)} g
-            """,
-            breakfast_macros=breakfast_macros,
-            lunch_macros=lunch_macros,
-            dinner_macros=dinner_macros,
-            breakfast_calories=breakfast_calories,
-            lunch_calories=lunch_calories,
-            dinner_calories=dinner_calories,
-            breakfast=breakfast_recipes,
-            lunch=lunch_recipes,
-            dinner=dinner_recipes
-        )
-    
-    return render_template('diet.html')
-
-
-##########################################################################################
-def get_recipe(prediction):
-    if 'remaining_recipes' not in session:
-        return render_template(
-            'index.html',
-            prediction_text=f'No recipes available.'
-        )
-    
-
-    # Get the first recipe index from the session
-    recipe_index = session['remaining_recipes'].pop(0)  # Remove the first element
-    session['remaining_recipes'].append(recipe_index)  # Add it to the end
-    session.modified = True  # Notify Flask that the session has changed
-
-    most_similar_recipe = data.iloc[recipe_index]
-    recipe_name = most_similar_recipe['Name']
-    
-    # Make sure to join ingredient parts as a single string
-    image_url = fetch_image(recipe_name, ' '.join(most_similar_recipe['RecipeIngredientParts']))
-
-    # Recipe details to display
-    recipe_details = {
-        'Name': recipe_name,
-        'CookTime': most_similar_recipe['CookTime'],
-        'Images': image_url,
-        'RecipeCategory': most_similar_recipe['RecipeCategory'],
-        'RecipeIngredientQuantities': most_similar_recipe['RecipeIngredientQuantities'],
-        'RecipeIngredientParts': most_similar_recipe['RecipeIngredientParts'],
-        'AggregatedRating': f"{most_similar_recipe['AggregatedRating']:.2f}",
-        'RecipeInstructions': most_similar_recipe['RecipeInstructions'],
-        'RecipeServings': int(most_similar_recipe['RecipeServings']),
-    }
-
-    extended_details = {
-        'Calories': f"{most_similar_recipe['Calories']:.2f}",
-        'FatContent': f"{most_similar_recipe['FatContent']:.2f}",
-        'SaturatedFatContent': f"{most_similar_recipe['SaturatedFatContent']:.2f}",
-        'CholesterolContent': f"{most_similar_recipe['CholesterolContent']:.2f}",
-        'SodiumContent': f"{most_similar_recipe['SodiumContent']:.2f}",
-        'CarbohydrateContent': f"{most_similar_recipe['CarbohydrateContent']:.2f}",
-        'FiberContent': f"{most_similar_recipe['FiberContent']:.2f}",
-        'SugarContent': f"{most_similar_recipe['SugarContent']:.2f}",
-        'ProteinContent': f"{most_similar_recipe['ProteinContent']:.2f}"
-    }
+    meals = []
+    used = []
+    for name, share in MEAL_SHARES.items():
+        calories = daily_calories * share
+        meal_type = 'Breakfast' if name == 'breakfast' else 'Dinner_Lunch'
+        recipes = recommend_meals(meal_type, calories, exclude=used)
+        used += [recipe['RecipeId'] for recipe in recipes]
+        meals.append({'name': name.capitalize(), 'calories': calories, 'recipes': recipes})
 
     return render_template(
-        'index.html',
-        prediction_text=f'The recipe is: {prediction}',
-        recipe_details=recipe_details,
-        extended_details=extended_details,
-        recipes=recipes_limited.to_dict("records")
+        'diet.html',
+        form=request.form,
+        daily_calories=daily_calories,
+        minimum_applied=minimum_applied,
+        protein_grams=protein,
+        fat_grams=fat,
+        carb_grams=carbs,
+        meals=meals,
     )
 
-def find_similar_recipes(recipe_id, data, knn_model, preprocessor, n_neighbors=10):
-    """
-    Find similar recipes to a given recipe.
-    """
-    # Preprocess the recipe features
-    recipe_features = preprocessor.transform(data.iloc[[recipe_id]])
-    
-    # Find nearest neighbors
-    distances, indices = knn_model.kneighbors(recipe_features, n_neighbors=n_neighbors)
-    
-    # Retrieve similar recipes
-    similar_recipes = data.iloc[indices[0]].copy()
-    similar_recipes['Distance'] = distances[0]
-    
-    return similar_recipes
 
-
-
-
-
-if __name__ == "__main__":
-    app.run(debug=True)
+if __name__ == '__main__':
+    app.run(debug=os.environ.get('FLASK_DEBUG') == '1')

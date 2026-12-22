@@ -40,7 +40,7 @@
             {% for recipe in recipes %}
             <div class="card">
                 <div class="card-content">
-                    <h3>{{ recipe.Name }}</h3>
+                    <h3>{{ recipe.Name|clean }}</h3>
                     <p>Calories: {{ recipe.Calories }}</p>
                     <form action="{{ url_for('recommend', recipe_id=recipe.RecipeId) }}">
                         <button type="submit" class="card-button">View Recipe</button>
@@ -58,44 +58,46 @@
         <!-- Form for entering ingredients -->
         <form action="/predict" method="post" class="prediction-form">
             <label for="ingredients" class="form-label">Enter Ingredients:</label><br>
-            <textarea id="ingredients" name="ingredients" rows="4" cols="50" placeholder="e.g., chicken, rice, broccoli" required></textarea><br><br>
+            <textarea id="ingredients" name="ingredients" rows="4" cols="50" placeholder="e.g., chicken, rice, broccoli" maxlength="2000" required>{{ ingredients }}</textarea><br><br>
             <button type="submit" class="cta-button">Predict</button>
         </form>
         
-        <!-- Display prediction text if available -->
-        {% if prediction_text %}
+        {% if error %}
+        <p class="form-error" role="alert">{{ error }}</p>
+        {% endif %}
+
+        <!-- Display prediction if available -->
+        {% if prediction %}
         <div class="prediction-results">
-            <h2 class="
-                {% if 'Healthy' in prediction_text %}
-                    healthy
-                {% elif 'Unhealthy' in prediction_text %}
-                    unhealthy
-                {% else %}
-                    moderate
-                {% endif %}
-            ">
-                {{ prediction_text }}
+            <h2 class="prediction-text {{ {'Probably healthy': 'healthy', 'Probably unhealthy': 'unhealthy'}.get(prediction.label, 'moderate') }}">
+                {{ prediction.label }}
             </h2>
+            <p>{{ prediction.share }}% of the 50 recipes with the most similar ingredients are healthy.
+               This is an estimate: quantities are not taken into account.</p>
+            {% if unknown %}
+            <p>Ignored (not recognised): {{ unknown|join(', ') }}</p>
+            {% endif %}
         </div>
         {% endif %}
     
         <!-- Recipe details if available -->
         {% if recipe_details %}
         <div class="recipe-details">
-            <h3 class="recipe-title">Example Recipe with Your Ingredients:</h3>
+            <h3 class="recipe-title">Example Recipe with Similar Ingredients:</h3>
             <ul class="recipe-info">
-                <li><strong>Name:</strong> {{ recipe_details['Name'] }}</li>
+                <li><strong>Name:</strong> {{ recipe_details['Name']|clean }}</li>
+                <li><strong>This recipe is:</strong> {{ recipe_details['HealthStatus'] }}</li>
                 <li><strong>Cook Time:</strong> {{ recipe_details['CookTime'] }}</li>
                 <li><strong>Category:</strong> {{ recipe_details['RecipeCategory'] }}</li>
-                <li><strong>Ingredients:</strong> {{ recipe_details['RecipeIngredientParts'] }}</li>
-                <li><strong>Quantities:</strong> {{ recipe_details['RecipeIngredientQuantities'] }}</li>
+                <li><strong>Ingredients:</strong> {{ recipe_details['RecipeIngredientParts']|clean }}</li>
+                <li><strong>Quantities:</strong> {{ recipe_details['RecipeIngredientQuantities'] or 'Not specified' }}</li>
                 <li><strong>Ratings:</strong> {{ recipe_details['AggregatedRating'] }}</li>
                 <li><strong>Servings:</strong> {{ recipe_details['RecipeServings'] }}</li>
                 <li>
                     <strong>Instructions:</strong>
                     <ol class="instructions-list">
-                        {% for instruction in recipe_details['RecipeInstructions'].strip('[]').split(',') %}
-                        <li>{{ instruction.strip() }}</li>
+                        {% for instruction in recipe_details['Instructions'] %}
+                        <li>{{ instruction|clean }}</li>
                         {% endfor %}
                     </ol>
                 </li>
@@ -114,19 +116,6 @@
         function showRecipes() {
             document.getElementById('hero').style.display = 'none';
             document.getElementById('recipes-section').style.display = 'block';
-        }
-
-        // Function to toggle extended recipe details
-        function toggleDetails() {
-            const detailsSection = document.getElementById('extended-details');
-            const button = document.getElementById('more-details-button');
-            if (detailsSection.style.display === 'none') {
-                detailsSection.style.display = 'block';
-                button.textContent = 'Hide Details';
-            } else {
-                detailsSection.style.display = 'none';
-                button.textContent = 'More Details';
-            }
         }
     </script>
 </body>

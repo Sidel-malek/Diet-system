@@ -18,7 +18,7 @@
     <div class="selected-recipe">
       <h2>Selected Recipe</h2>
       <div class="selected-recipe-card">
-        <h3>{{ selected_recipe.Name }}</h3>
+        <h3>{{ selected_recipe.Name|clean }}</h3>
         <p><i class="far fa-clock"></i> Cook Time: {{ selected_recipe.CookTime }}</p>
         <p><strong>Calories:</strong> {{ selected_recipe.Calories }}</p>
         <p><strong>Protein:</strong> {{ selected_recipe.ProteinContent }}</p>
@@ -31,7 +31,7 @@
       {% for recipe in recommendations %}
       <div class="recipe-card">
         <div class="recipe-details">
-          <h3>{{ recipe.Name }}</h3>
+          <h3>{{ recipe.Name|clean }}</h3>
           <p><i class="far fa-clock"></i> {{ recipe['CookTime'] }}</p>
           
           <p class="stars">
@@ -50,7 +50,7 @@
               {% if recipe['RecipeIngredientParts'] %}
               <ul class="ingredients">
                 {% for ingredient in recipe['RecipeIngredientParts'].split(',') %}
-                <li>{{ ingredient.strip() }}</li>
+                <li>{{ ingredient.strip()|clean }}</li>
                 {% endfor %}
               </ul>
               {% else %}

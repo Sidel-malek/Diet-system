@@ -283,3 +283,10 @@ textarea {
         max-width: 100%;
     }
 }
+
+
+.form-error {
+    color: #b00020;
+    font-weight: bold;
+    margin: 20px 0;
+}

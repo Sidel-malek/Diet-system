@@ -1,6 +1,9 @@
-Flask
-joblib
-pandas
-scikit-learn
-requests
-gunicorn
+Flask==3.1.2
+python-dotenv==1.1.1
+gunicorn==23.0.0
+# The saved models were created with scikit-learn 1.4.2: keep these versions together.
+scikit-learn==1.4.2
+numpy==1.26.4
+scipy==1.13.0
+pandas==2.2.2
+joblib==1.4.2
