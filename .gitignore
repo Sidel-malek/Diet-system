@@ -3,3 +3,5 @@ __pycache__/
 .env
 models/rf_supervised_model_.pkl
 data/recipes.csv
+data/recipes.db
+data/index.npz

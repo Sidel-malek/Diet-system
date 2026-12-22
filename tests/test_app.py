@@ -1,4 +1,7 @@
-"""Run from the project folder: python -m unittest discover tests"""
+"""Run from the project folder, after python build_data.py:
+
+    python -m unittest discover tests
+"""
 import os
 import sys
 import unittest
@@ -8,6 +11,9 @@ os.environ.setdefault('SECRET_KEY', 'test-only')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as site  # noqa: E402
+import build_data  # noqa: E402
+import search  # noqa: E402
+from database import get_recipes  # noqa: E402
 
 PROFILE = dict(weight='80', height='175', age='30', sex='male', activity='light', goal_weight='70')
 
@@ -47,7 +53,7 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(after['remaining_recipes'][0], expected)
 
     def test_recipe_is_not_recommended_to_itself(self):
-        recipe = site.data.iloc[0]
+        recipe = get_recipes(search.recipe_ids[:1])[0]
         page = self.client.get(f"/recommend/{recipe['RecipeId']}")
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.text.count(f"<h3>{recipe['Name']}</h3>"), 1)
@@ -66,12 +72,14 @@ class SiteTest(unittest.TestCase):
         for calories in (300, 500, 800):
             target = (calories, *site.calculate_macronutrients(calories))
             for recipe in site.recommend_meals('Dinner_Lunch', calories):
-                for column, wanted in zip(site.MACRO_COLUMNS, target):
+                for column, wanted in zip(build_data.MACRO_COLUMNS, target):
                     self.assertLess(abs(recipe[column] - wanted) / wanted, 0.25, (calories, column))
 
     def test_no_pet_food_in_meals(self):
-        for pool in site.MEAL_POOLS.values():
-            self.assertFalse(pool['Name'].str.contains('dog food', case=False).any())
+        row = dict.fromkeys(build_data.MEAL_LIMITS, 0)
+        row.update(Name='Homemade Dog Food', RecipeCategory='Meat', MealType='Dinner_Lunch')
+        self.assertEqual(build_data.meal_code(row), 0)
+        self.assertEqual(build_data.meal_code({**row, 'Name': 'Chicago Hot Dog'}), 2)
 
     def test_diet_page(self):
         self.assertEqual(self.client.get('/diet').status_code, 200)
