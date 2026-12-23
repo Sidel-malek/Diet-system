@@ -26,7 +26,7 @@
         <li><a href="{{ url_for('space.shopping') }}">Liste de courses</a><span>Pour les repas de la semaine</span></li>
         <li><a href="{{ url_for('space.favorite_list') }}">Favoris</a><span>{{ favorite_count }} recette{{ 's' if favorite_count > 1 }}</span></li>
         <li><a href="{{ url_for('space.weight') }}">Suivi du poids</a><span>{% if latest %}{{ latest.kg|nombre(1) }} kg le {{ latest.day|date }}{% else %}Aucun poids enregistré{% endif %}</span></li>
-        <li><a href="{{ url_for('accounts.settings') }}">Mon compte</a><span>Mot de passe, données, déconnexion</span></li>
+        <li><a href="{{ url_for('accounts.settings') }}">Mon compte</a><span>{% if demo %}Données, quitter la démo{% else %}Mot de passe, données, déconnexion{% endif %}</span></li>
     </ul>
 </div>
 {% endblock %}

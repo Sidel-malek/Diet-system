@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Essayer la démo{% endblock %}
+{% block content %}
+<div class="wrap account">
+    <h1>Essayer la démo</h1>
+    <p>Ouvrez un espace déjà rempli avec des données fictives : semaine de repas, liste de courses, favoris et suivi du poids. Vous pouvez tout modifier.</p>
+    <p>Aucune inscription. Votre espace est effacé au plus tard au bout de 24 heures : n'y mettez pas de vraies données personnelles.</p>
+    {% include '_demo_button.html' %}
+</div>
+{% endblock %}

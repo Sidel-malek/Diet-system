@@ -37,7 +37,7 @@
         </form>
     </div>
     {% else %}
-    <p class="recipe-actions"><a href="{{ url_for('accounts.login', suite=request.path) }}">Connectez-vous</a> pour l'ajouter à vos favoris ou à votre semaine.</p>
+    <p class="recipe-actions">{% if demo %}<a href="{{ url_for('demo.start', suite=request.path) }}">Essayez la démo</a>{% else %}<a href="{{ url_for('accounts.login', suite=request.path) }}">Connectez-vous</a>{% endif %} pour l'ajouter à vos favoris ou à votre semaine.</p>
     {% endif %}
     <div class="recipe-body">
         <div>

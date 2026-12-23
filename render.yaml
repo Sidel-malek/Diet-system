@@ -1,0 +1,18 @@
+# Portfolio demo on Render's free plan: New > Blueprint, then choose this repository.
+services:
+  - type: web
+    name: foody
+    runtime: docker
+    plan: free
+    healthCheckPath: /sante
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEMO_MODE
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: GITHUB_URL
+        value: https://github.com/Sidel-malek/Diet-system

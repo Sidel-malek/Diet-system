@@ -162,6 +162,14 @@ button:hover, .button:hover { background: var(--leaf-dark); color: #fff; }
 .verdict-peu-saine { background: var(--tomato-pale); }
 .verdict-peu-saine h2 { color: var(--tomato); }
 
+/* Demo and about page */
+.demo-banner { margin: 0; padding: 0.4rem 1.25rem; background: var(--ink); color: #fff; font-size: 0.9rem; text-align: center; }
+.demo-banner a { color: #fff; }
+.hero-demo { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 1.25rem; }
+.prose { max-width: 46rem; }
+.prose li { margin-bottom: 0.5rem; }
+.site-footer a { color: inherit; margin-right: 1rem; }
+
 /* Buttons with less weight */
 button.quiet, .button.quiet { background: var(--surface); color: var(--leaf-dark); border: 1px solid var(--leaf); }
 button.quiet:hover, .button.quiet:hover { background: var(--leaf-pale); color: var(--leaf-dark); }

@@ -207,15 +207,8 @@ def pick_meal(meal, target, exclude):
     return int(random.choice(closest_meal_ids(name, target * MEAL_SHARES[name], exclude, 25)))
 
 
-@bp.route('/semaine/remplir', methods=['POST'])
-@login_required
-def fill_week():
-    """Suggest a recipe for every empty meal of the week, from today on."""
-    monday = asked_week()
-    target = daily_target()
-    if target is None:
-        flash("Remplissez d'abord votre profil : il sert à choisir les repas.")
-        return redirect(url_for('diet_plan'))
+def plan_empty_meals(monday, target, first_day):
+    """Suggest a recipe for every empty meal of the week, from first_day on."""
     entries = week_entries(monday)
     taken = {(entry['day'], entry['meal']) for entry in entries}
     used = [entry['recipe_id'] for entry in entries]
@@ -223,7 +216,7 @@ def fill_week():
     for offset in range(7):
         day = monday + timedelta(days=offset)
         for meal in MEALS:
-            if day >= date.today() and (day, meal) not in taken:
+            if day >= first_day and (day, meal) not in taken:
                 recipe_id = pick_meal(meal, target, used)
                 used.append(recipe_id)
                 new_meals.append({'user_id': g.user['id'], 'day': day, 'meal': meal, 'recipe_id': recipe_id})
@@ -233,6 +226,17 @@ def fill_week():
                 connection.execute(insert(planned_meals), new_meals)
         except IntegrityError:
             pass  # button pressed twice: the first request already filled the week
+
+
+@bp.route('/semaine/remplir', methods=['POST'])
+@login_required
+def fill_week():
+    monday = asked_week()
+    target = daily_target()
+    if target is None:
+        flash("Remplissez d'abord votre profil : il sert à choisir les repas.")
+        return redirect(url_for('diet_plan'))
+    plan_empty_meals(monday, target, date.today())
     return redirect(url_for('space.week', semaine=monday))
 
 

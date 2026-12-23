@@ -1,0 +1,5 @@
+<form method="POST" action="{{ url_for('demo.start') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="suite" value="{{ request.values.get('suite', '') }}">
+    <button>Essayer la démo</button>
+</form>

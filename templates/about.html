@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}À propos{% endblock %}
+{% block content %}
+<div class="wrap prose">
+    <h1>À propos de Foody</h1>
+    <p>Foody aide à manger selon son objectif : il calcule les besoins en calories, propose des repas qui y correspondent et organise la semaine.</p>
+    {% if demo %}<p>C'est un projet de démonstration, réalisé pour un portfolio. Ce n'est pas un service commercial.</p>{% endif %}
+
+    <h2>Comment ça marche</h2>
+    <ul>
+        <li><strong>Calories</strong> : formule de Mifflin-St Jeor, ajustée selon l'activité et l'objectif, avec un minimum de sécurité.</li>
+        <li><strong>Repas</strong> : les recettes les plus proches de l'objectif en calories, protéines, lipides et glucides.</li>
+        <li><strong>Recettes proches</strong> : similarité cosinus sur les valeurs nutritionnelles et la catégorie.</li>
+        <li><strong>Analyse d'ingrédients</strong> : part de recettes saines parmi les 50 plus ressemblantes. Quand elle tranche, l'estimation est juste dans environ 7 cas sur 10.</li>
+    </ul>
+
+    <h2>Technologies</h2>
+    <p>Python, Flask, NumPy, SQLAlchemy, SQLite ou PostgreSQL, HTML et CSS, Docker. Les modèles ont été explorés avec scikit-learn dans des notebooks.</p>
+    {% if github_url %}<p><a href="{{ github_url }}">Voir le code sur GitHub</a></p>{% endif %}
+
+    <h2>Données</h2>
+    <p>Les {{ recipe_count|nombre }} recettes viennent du jeu de données <a href="https://www.kaggle.com/datasets/irkaal/foodcom-recipes-and-reviews">Food.com Recipes and Reviews</a>, publié sur Kaggle sous licence CC0. Une recette est dite saine quand une portion reste sous des seuils fixes, par exemple 20 g de sucres ou 1 500 mg de sodium.</p>
+    <p>Le site utilise un seul cookie, nécessaire à son fonctionnement. Il n'y a ni publicité ni mesure d'audience.</p>
+
+    <h2>Santé</h2>
+    <p>Les résultats sont indicatifs et réservés aux adultes. Ils ne remplacent pas l'avis d'un médecin ou d'un diététicien.</p>
+</div>
+{% endblock %}

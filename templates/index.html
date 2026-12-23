@@ -12,6 +12,7 @@
                 <input type="search" id="q" name="q" placeholder="poulet citron, soupe, lentilles">
                 <button type="submit">Rechercher</button>
             </form>
+            {% if demo and not g.user %}<div class="hero-demo">{% include '_demo_button.html' %}<span>Un espace déjà rempli, sans inscription</span></div>{% endif %}
         </div>
     </div>
 </section>

@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Mot de passe oublié{% endblock %}
+{% block content %}
+<div class="wrap account">
+    <h1>Mot de passe oublié</h1>
+    {% if sent %}
+    <p class="notice notice-ok" role="status">Si un compte existe avec cette adresse, un e-mail vient de partir. Le lien fonctionne pendant une heure.</p>
+    <p>Rien reçu ? Regardez dans les indésirables, puis réessayez dans 5 minutes.</p>
+    {% else %}
+    <p>Entrez votre adresse : nous vous enverrons un lien pour choisir un nouveau mot de passe.</p>
+    <form class="panel stack" method="POST">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>Adresse e-mail
+            <input type="email" name="email" autocomplete="email" maxlength="254" required>
+        </label>
+        <button>Recevoir le lien</button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

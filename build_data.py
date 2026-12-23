@@ -10,8 +10,12 @@ Creates:
 Run it once after installing, and again whenever the CSV changes.
 """
 import csv
+import hashlib
 import html
+import os
 import re
+import time
+import urllib.request
 from collections import Counter
 
 import numpy as np
@@ -48,6 +52,60 @@ PET_FOOD = re.compile(
     re.IGNORECASE,
 )
 MEAL_CODES = {'Breakfast': 1, 'Dinner_Lunch': 2}  # 0 = other
+
+
+def download(url, path, attempts=8, attempt_seconds=600):
+    """Download a big file, continuing where it stopped when the connection breaks."""
+    path.unlink(missing_ok=True)
+    for attempt in range(1, attempts + 1):
+        done = path.stat().st_size if path.exists() else 0
+        request = urllib.request.Request(url, headers={'Range': f'bytes={done}-'} if done else {})
+        started = shown = time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if done and response.status != 206:  # the server starts again from zero
+                    done = 0
+                total = done + int(response.headers['Content-Length'])
+                with open(path, 'ab' if done else 'wb') as file:
+                    while block := response.read1(1 << 20):
+                        file.write(block)
+                        done += len(block)
+                        if time.monotonic() - shown > 15:
+                            shown = time.monotonic()
+                            print(f"{done >> 20} / {total >> 20} MB", flush=True)
+                        if time.monotonic() - started > attempt_seconds:
+                            raise TimeoutError("too slow")
+            if done == total:
+                return
+            print(f"Attempt {attempt}: connection closed early", flush=True)
+        except OSError as error:
+            print(f"Attempt {attempt}: {error!r}", flush=True)
+        time.sleep(min(2 ** attempt, 20))
+    raise RuntimeError(f"Could not download {url}")
+
+
+def download_csv():
+    """Some hosts copy the repository without Git LFS: the CSV is then a small pointer file.
+
+    The real file is downloaded from CSV_URL and compared with the checksum in the pointer.
+    """
+    with open(CSV_PATH, 'rb') as file:
+        start = file.read(200)
+    if not start.startswith(b'version https://git-lfs'):
+        return
+    url = os.environ.get('CSV_URL')
+    if not url:
+        raise RuntimeError("The CSV was not downloaded. Run git lfs pull, or set CSV_URL.")
+    expected = re.search(rb'oid sha256:([0-9a-f]{64})', start)[1].decode()
+    print(f"Downloading {url}", flush=True)
+    partial = CSV_PATH.with_suffix('.partial')
+    download(url, partial)
+    with open(partial, 'rb') as file:
+        actual = hashlib.file_digest(file, 'sha256').hexdigest()
+    if actual != expected:
+        partial.unlink()
+        raise RuntimeError("The downloaded CSV does not match the expected checksum.")
+    partial.replace(CSV_PATH)
 
 
 def read_rows():
@@ -158,4 +216,5 @@ def build():
 
 
 if __name__ == '__main__':
+    download_csv()
     build()

@@ -6,12 +6,14 @@ import re
 from datetime import timedelta
 
 from flask import Flask, abort, g, render_template, request
+from sqlalchemy import text
 
 import accounts
+import demo
 import french
 import search
 import space
-from database import get_recipes  # also loads .env
+from database import get_recipes, users_engine  # also loads .env
 from nutrition import (MEAL_SHARES, calculate_daily_calories, calculate_macronutrients,
                        parse_diet_form, recommend_meals)
 
@@ -30,6 +32,7 @@ app.config.update(
 )
 app.register_blueprint(accounts.bp)
 app.register_blueprint(space.bp)
+app.register_blueprint(demo.bp)
 
 
 @app.after_request
@@ -170,15 +173,29 @@ def estimate_health(known):
 
 @app.route('/analyse')
 def analysis():
-    text = request.args.get('ingredients', '')[:2000]
-    known, unknown = split_ingredients(text)
+    typed = request.args.get('ingredients', '')[:2000]
+    known, unknown = split_ingredients(typed)
     result = recipes = None
     if known:
         label, share, recipe_ids = estimate_health(known.values())
         result = {'label': label, 'share': share}
         recipes = get_recipes(recipe_ids)
-    return render_template('analysis.html', ingredients=text, known=known, unknown=unknown,
+    return render_template('analysis.html', ingredients=typed, known=known, unknown=unknown,
                            result=result, recipes=recipes)
+
+
+@app.route('/a-propos')
+def about():
+    return render_template('about.html', recipe_count=len(search.recipe_ids))
+
+
+@app.route('/sante')
+def health():
+    """Called by the host to know whether the site works."""
+    get_recipes(search.recipe_ids[:1])
+    with users_engine.connect() as connection:
+        connection.execute(text('SELECT 1'))
+    return 'ok'
 
 
 @app.errorhandler(404)

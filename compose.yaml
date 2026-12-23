@@ -1,0 +1,51 @@
+# Full site on one server: docker compose up -d --build
+services:
+  site:
+    build: .
+    image: foody
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      COOKIE_SECURE: "1"
+      FLASK_DEBUG: "0"
+      SITE_URL: https://${DOMAIN:?Ajoutez DOMAIN=votre-domaine dans .env}
+      # Recipes are in the image, accounts in the "comptes" volume
+      DATABASE_URL: ""
+      USERS_DATABASE_URL: sqlite:////comptes/users.db
+    volumes:
+      - comptes:/comptes
+
+  # HTTPS: Caddy gets and renews the certificate by itself
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      site:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  # One copy of the accounts per day in the "sauvegardes" volume, kept 14 days
+  sauvegarde:
+    image: foody
+    restart: unless-stopped
+    depends_on:
+      site:
+        condition: service_healthy
+    command: ["python", "backup.py", "--daily"]
+    healthcheck:
+      disable: true
+    volumes:
+      - comptes:/comptes
+      - sauvegardes:/sauvegardes
+
+volumes:
+  comptes:
+  sauvegardes:
+  caddy:

@@ -1,0 +1,7 @@
+# Only what the site needs: never the secrets or the accounts
+*
+!*.py
+!requirement.txt
+!static
+!templates
+!data/cleaned_recipes_.csv

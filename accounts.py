@@ -1,18 +1,22 @@
 """User accounts: sign up, log in, password, export and deletion."""
 import hashlib
 import hmac
+import os
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session,
+from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, session,
                    url_for)
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import users, users_engine, users_metadata
+import mail
+from database import password_resets, users, users_engine, users_metadata
 
 bp = Blueprint('accounts', __name__)
 
@@ -21,8 +25,14 @@ MAX_PASSWORD = 200
 MAX_FAILED_LOGINS = 10
 LOCK_TIME = timedelta(minutes=10)
 HASH_METHOD = 'scrypt'
+RESET_LIFETIME = timedelta(hours=1)
+RESET_INTERVAL = timedelta(minutes=5)
 # Checked when the email is unknown, so that both cases take the same time
 UNKNOWN_USER_HASH = generate_password_hash(secrets.token_hex(16), HASH_METHOD)
+
+
+def demo_mode():
+    return os.environ.get('DEMO_MODE') == '1'
 
 
 def now():
@@ -69,7 +79,17 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         if g.user is None:
             back = request.full_path.rstrip('?') if request.method == 'GET' else None
-            return redirect(url_for('accounts.login', suite=back))
+            return redirect(url_for('demo.start' if demo_mode() else 'accounts.login', suite=back))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def not_in_demo(view):
+    """In demo mode there are no e-mails or passwords."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if demo_mode():
+            return redirect(url_for('demo.start', suite=request.values.get('suite') or None))
         return view(*args, **kwargs)
     return wrapped
 
@@ -99,6 +119,7 @@ def check_new_password(password):
 
 
 @bp.route('/inscription', methods=['GET', 'POST'])
+@not_in_demo
 def signup():
     if g.user:
         return redirect(url_for('space.home'))
@@ -128,6 +149,7 @@ def signup():
 
 
 @bp.route('/connexion', methods=['GET', 'POST'])
+@not_in_demo
 def login():
     if g.user:
         return redirect(url_for('space.home'))
@@ -166,6 +188,103 @@ def record_failure(user):
             .values(failed_logins=0, locked_until=now() + LOCK_TIME))
 
 
+# ---------------------------------------------------------------------------
+# Forgotten password
+# ---------------------------------------------------------------------------
+
+@bp.app_template_global()
+def can_send_mail():
+    return mail.configured()
+
+
+def reset_serializer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='password-reset')
+
+
+def reset_token(user):
+    """Contains the session key, so it stops working once the password has changed."""
+    return reset_serializer().dumps([user['id'], session_key(user)])
+
+
+def user_from_token(token):
+    try:
+        user_id, key = reset_serializer().loads(token, max_age=RESET_LIFETIME.total_seconds())
+    except BadSignature:  # also raised when expired
+        return None
+    with users_engine.connect() as connection:
+        user = connection.execute(select(users).where(users.c.id == user_id)).mappings().first()
+    return user if user and hmac.compare_digest(key, session_key(user)) else None
+
+
+def may_send_reset(user):
+    """At most one e-mail every RESET_INTERVAL for each account."""
+    with users_engine.begin() as connection:
+        last = connection.execute(select(password_resets.c.sent_at).where(
+            password_resets.c.user_id == user['id'])).scalar()
+        if last and last > now() - RESET_INTERVAL:
+            return False
+        connection.execute(delete(password_resets).where(password_resets.c.user_id == user['id']))
+        connection.execute(insert(password_resets).values(user_id=user['id'], sent_at=now()))
+    return True
+
+
+def send_reset(user):
+    link = mail.site_link(url_for('accounts.reset_password', token=reset_token(user)))
+    text = (
+        "Bonjour,\n\n"
+        "Pour choisir un nouveau mot de passe Foody, ouvrez ce lien dans l'heure :\n\n"
+        f"{link}\n\n"
+        "Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.\n"
+    )
+    logger = current_app.logger
+
+    def deliver():
+        try:
+            mail.send(user['email'], "Votre nouveau mot de passe Foody", text)
+        except Exception:
+            logger.exception("Password reset e-mail not sent")
+
+    # In the background: the answer takes the same time whether or not the account exists
+    threading.Thread(target=deliver).start()
+
+
+@bp.route('/mot-de-passe-oublie', methods=['GET', 'POST'])
+@not_in_demo
+def forgot_password():
+    if not mail.configured():
+        abort(404)
+    if request.method == 'GET':
+        return render_template('forgot.html')
+    email = request.form.get('email', '').strip().lower()
+    with users_engine.connect() as connection:
+        user = connection.execute(select(users).where(users.c.email == email)).mappings().first()
+    if user and may_send_reset(user):
+        send_reset(user)
+    return render_template('forgot.html', sent=True)
+
+
+@bp.route('/nouveau-mot-de-passe/<token>', methods=['GET', 'POST'])
+@not_in_demo
+def reset_password(token):
+    user = user_from_token(token)
+    if user is None:
+        abort(400, "Ce lien a expiré ou a déjà servi. Demandez-en un nouveau.")
+    if request.method == 'GET':
+        return render_template('reset.html')
+    password = request.form.get('password', '')
+    try:
+        check_new_password(password)
+    except ValueError as error:
+        return render_template('reset.html', error=str(error)), 400
+    password_hash = generate_password_hash(password, HASH_METHOD)
+    with users_engine.begin() as connection:
+        connection.execute(update(users).where(users.c.id == user['id']).values(
+            password_hash=password_hash, failed_logins=0, locked_until=None))
+    start_session({'id': user['id'], 'password_hash': password_hash})
+    flash("Mot de passe modifié. Vos autres appareils ont été déconnectés.")
+    return redirect(url_for('space.home'))
+
+
 @bp.route('/deconnexion', methods=['POST'])
 def logout():
     session.clear()
@@ -184,6 +303,7 @@ def password_is_right():
 
 @bp.route('/compte/mot-de-passe', methods=['POST'])
 @login_required
+@not_in_demo
 def change_password():
     new_password = request.form.get('new_password', '')
     try:
@@ -205,7 +325,7 @@ def change_password():
 @login_required
 def export():
     """Everything stored about the user."""
-    hidden = {'password_hash', 'failed_logins', 'locked_until', 'user_id', 'id'}
+    hidden = {'is_demo', 'password_hash', 'failed_logins', 'locked_until', 'user_id', 'id'}
     result = {}
     with users_engine.connect() as connection:
         for table in users_metadata.sorted_tables:
@@ -222,10 +342,10 @@ def export():
 @bp.route('/compte/supprimer', methods=['POST'])
 @login_required
 def delete_account():
-    if not password_is_right():
+    if not g.user['is_demo'] and not password_is_right():
         return render_template('account.html', delete_error="Le mot de passe est incorrect."), 400
     with users_engine.begin() as connection:
         connection.execute(delete(users).where(users.c.id == g.user['id']))
     session.clear()
-    flash("Votre compte et toutes vos données ont été supprimés.")
+    flash("Votre espace et toutes ses données ont été supprimés.")
     return redirect(url_for('home'))

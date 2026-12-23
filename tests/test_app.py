@@ -3,15 +3,22 @@
     python -m unittest discover tests
 """
 import atexit
+import hashlib
 import os
 import re
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault('SECRET_KEY', 'test-only')
+os.environ['SMTP_HOST'] = ''  # never send real e-mails
+os.environ['DEMO_MODE'] = ''
 # Never touch the real accounts: TEST_USERS_DATABASE_URL, or a temporary file
 _folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ['USERS_DATABASE_URL'] = (
@@ -21,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import accounts  # noqa: E402
 import app as site  # noqa: E402
 import build_data  # noqa: E402
+import demo  # noqa: E402
 import french  # noqa: E402
 import search  # noqa: E402
 import nutrition  # noqa: E402
@@ -63,8 +71,11 @@ class SiteTest(unittest.TestCase):
         ids, total, unknown, page = search.find_recipes(*args, **filters)
         return get_recipes(ids), total, unknown, page
 
+    def test_health(self):
+        self.assertEqual(self.client.get('/sante').text, 'ok')
+
     def test_pages(self):
-        for url in ('/', '/recettes', '/analyse', '/programme'):
+        for url in ('/', '/recettes', '/analyse', '/programme', '/a-propos'):
             page = self.client.get(url)
             self.assertEqual(page.status_code, 200)
             self.assertIn('<html lang="fr">', page.text)
@@ -268,6 +279,42 @@ class AccountTest(unittest.TestCase):
         self.assertFalse(self.logged_in(other))
         self.assertEqual(self.log_in('lea@example.com', new)[1].status_code, 302)
 
+    def test_forgotten_password(self):
+        settings = {'SMTP_HOST': 'smtp.test', 'MAIL_FROM': 'foody@example.com', 'SITE_URL': 'https://foody.test/'}
+        self.assertNotIn('oublié', Client().get('/connexion').text)
+        self.assertEqual(Client().get('/mot-de-passe-oublie').status_code, 404)
+        sent = []
+        with (mock.patch.dict(os.environ, settings), mock.patch('mail.send', lambda *mail: sent.append(mail)),
+              mock.patch('threading.Thread', lambda target: mock.Mock(start=target))):
+            self.assertIn('oublié', Client().get('/connexion').text)
+            answers = [Client().post('/mot-de-passe-oublie', {'email': email})
+                       for email in ('inconnu@example.com', 'Lea@example.com', 'lea@example.com')]
+        self.assertEqual([answer.status_code for answer in answers], [200] * 3)
+        self.assertEqual(len({answer.text for answer in answers}), 1)
+        self.assertEqual(len(sent), 1)  # the second request came too early
+        self.assertEqual(sent[0][0], 'lea@example.com')
+        path = re.search(r'https://foody\.test(/nouveau-mot-de-passe/\S+)', sent[0][2])[1]
+
+        new = 'un autre mot de passe'
+        visitor = Client()
+        self.assertEqual(visitor.get(path).status_code, 200)
+        self.assertEqual(visitor.get(path + 'x').status_code, 400)
+        self.assertEqual(visitor.post(path, {'password': 'court'}).status_code, 400)
+        self.assertEqual(visitor.post(path, {'password': new}).status_code, 302)
+        self.assertTrue(self.logged_in(visitor))
+        self.assertFalse(self.logged_in(self.client))
+        self.assertEqual(Client().get(path).status_code, 400)  # only works once
+        self.assertEqual(self.log_in('lea@example.com', new)[1].status_code, 302)
+
+    def test_reset_link_expires(self):
+        with users_engine.connect() as connection:
+            user = connection.execute(users.select()).mappings().one()
+        with site.app.app_context():
+            token = accounts.reset_token(user)
+            self.assertIsNotNone(accounts.user_from_token(token))
+            with mock.patch('time.time', return_value=time.time() + 3700):
+                self.assertIsNone(accounts.user_from_token(token))
+
     def test_export_and_deletion(self):
         self.client.post('/programme', PROFILE)
         self.client.post('/favoris/38')
@@ -295,6 +342,77 @@ class AccountTest(unittest.TestCase):
         other.post('/semaine/repas', {'day': WEEK[0], 'meal': 'midi', 'action': 'retirer'})
         other.post('/poids', {'day': date.today(), 'action': 'retirer'})
         self.assertEqual([self.count(name) for name in ('favorites', 'planned_meals', 'weights')], [1, 1, 1])
+
+    # Building the data without Git LFS
+
+    def test_interrupted_download_continues(self):
+        content = os.urandom(300_000)
+        starts = []
+
+        class Server(BaseHTTPRequestHandler):
+            def do_GET(self):
+                start = int(self.headers.get('Range', 'bytes=0-')[6:-1])
+                starts.append(start)
+                self.send_response(206 if start else 200)
+                self.send_header('Content-Length', str(len(content) - start))
+                self.end_headers()
+                self.wfile.write(content[start:start + 120_000])  # then the connection breaks
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as folder, mock.patch('time.sleep'), mock.patch('builtins.print'):
+            csv_path = Path(folder) / 'recipes.csv'
+            url = f'http://127.0.0.1:{server.server_port}/'
+            for digest, works in ((hashlib.sha256(content).hexdigest(), True), ('0' * 64, False)):
+                csv_path.write_text(f'version https://git-lfs.github.com/spec/v1\noid sha256:{digest}\nsize 1\n')
+                with mock.patch.object(build_data, 'CSV_PATH', csv_path), mock.patch.dict(os.environ, CSV_URL=url):
+                    if works:
+                        build_data.download_csv()
+                        self.assertEqual(csv_path.read_bytes(), content)
+                    else:
+                        self.assertRaises(RuntimeError, build_data.download_csv)
+        self.assertEqual(starts[:3], [0, 120_000, 240_000])
+
+    # Demo mode
+
+    def test_demo(self):
+        self.assertEqual(Client().get('/demo').status_code, 404)
+        with mock.patch.dict(os.environ, {'DEMO_MODE': '1'}):
+            visitor = Client()
+            for url in ('/inscription', '/connexion', '/mot-de-passe-oublie', '/mon-espace'):
+                self.assertTrue(visitor.get(url).location.startswith('/demo'), url)
+            self.assertIn('Essayer la démo', visitor.get('/').text)
+            self.assertEqual(visitor.post('/demo', {'suite': '/semaine'}).location, '/semaine')
+            for url in ('/mon-espace', '/semaine', '/courses', '/favoris', '/poids', '/compte', '/programme'):
+                page = visitor.get(url)
+                self.assertEqual(page.status_code, 200, url)
+                self.assertNotIn('demo.invalid', page.text)
+                self.assertIn('Projet de démonstration', page.text)
+            data = visitor.get('/compte/donnees').json
+            self.assertEqual([len(data[name]) for name in ('planned_meals', 'favorites', 'weights')], [21, 4, 11])
+            Client().post('/demo')
+            self.assertEqual(self.count('users'), 3)
+            visitor.post('/compte/supprimer')
+            self.assertEqual(self.count('users'), 2)
+            self.assertFalse(self.logged_in(visitor))
+
+    def test_old_demo_spaces_are_deleted_but_not_accounts(self):
+        with mock.patch.dict(os.environ, {'DEMO_MODE': '1'}):
+            Client().post('/demo')
+            with users_engine.begin() as connection:
+                connection.execute(users.update().values(created_at=accounts.now() - timedelta(days=2)))
+            Client().post('/demo')
+            self.assertEqual(self.count('users'), 2)  # the real account and the new space
+            with mock.patch.object(demo, 'MAX_SPACES', 2):
+                for _ in range(3):
+                    Client().post('/demo')
+            self.assertEqual(self.count('users'), 3)
+        self.assertTrue(self.logged_in(self.client))
 
     # Personal space
 

@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from sqlalchemy import (Column, Date, DateTime, Float, ForeignKey, Integer, MetaData, String, Table,
-                        Text, UniqueConstraint, create_engine, event, select)
+from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, MetaData, String, Table,
+                        Text, UniqueConstraint, create_engine, event, false,
+                        inspect, select, text)
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / '.env')
@@ -62,6 +63,7 @@ if users_engine.dialect.name == 'sqlite':
     @event.listens_for(users_engine, 'connect')
     def _enable_foreign_keys(connection, _record):
         connection.execute('PRAGMA foreign_keys = ON')
+        connection.execute('PRAGMA journal_mode = WAL')  # reads continue during a write
 
 
 def _owner():
@@ -83,6 +85,7 @@ users = Table(
     Column('sex', String(10)),
     Column('activity', String(10)),
     Column('goal_weight', Float),
+    Column('is_demo', Boolean, nullable=False, default=False, server_default=false()),
     UniqueConstraint('email', name='users_email_key'),
 )
 favorites = Table(
@@ -106,4 +109,12 @@ weights = Table(
     Column('day', Date, primary_key=True),
     Column('kg', Float, nullable=False),
 )
+password_resets = Table(
+    'password_resets', users_metadata, _owner(),
+    Column('sent_at', DateTime, nullable=False),
+)
 users_metadata.create_all(users_engine)
+if 'is_demo' not in {column['name'] for column in inspect(users_engine).get_columns('users')}:
+    with users_engine.begin() as _connection:  # accounts created before the demo mode
+        _connection.execute(text('ALTER TABLE users ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT FALSE'))
+users_engine.dispose()  # gunicorn loads the site, then forks: no connection may be shared
