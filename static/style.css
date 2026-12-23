@@ -166,6 +166,11 @@ button:hover, .button:hover { background: var(--leaf-dark); color: #fff; }
 .demo-banner { margin: 0; padding: 0.4rem 1.25rem; background: var(--ink); color: #fff; font-size: 0.9rem; text-align: center; }
 .demo-banner a { color: #fff; }
 .hero-demo { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 1.25rem; }
+@media (max-width: 60rem) { /* tablets: the text must not run over the photo */
+    .hero { background: linear-gradient(to right, #f3ebf7 50%, transparent 78%), #f3ebf7 url('healthy.jpg') right 40% / cover; }
+    .hero-text { width: min(100%, 25rem); }
+    .hero-demo span { flex-basis: 100%; }
+}
 .prose { max-width: 46rem; }
 .prose li { margin-bottom: 0.5rem; }
 .site-footer a { color: inherit; margin-right: 1rem; }

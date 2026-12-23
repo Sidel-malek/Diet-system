@@ -3,6 +3,9 @@
 Site Flask qui aide à manger selon son objectif : recherche parmi 334 000 recettes, calcul des
 besoins en calories, semaine de repas, liste de courses et suivi du poids.
 
+**[Essayer la démo en ligne](https://foody-b6r3.onrender.com)** : aucune inscription. Le site s'endort
+sans visite, la première page peut donc mettre environ une minute à s'ouvrir.
+
 ![Page d'accueil](docs/accueil.jpg)
 
 | Recherche | Semaine de repas | Suivi du poids |
