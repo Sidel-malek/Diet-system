@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Connexion{% endblock %}
+{% block content %}
+<div class="wrap account">
+    <h1>Connexion</h1>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    <form class="panel stack" method="POST">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="suite" value="{{ request.values.get('suite', '') }}">
+        <label>Adresse e-mail
+            <input type="email" name="email" value="{{ email }}" autocomplete="email" maxlength="254" required>
+        </label>
+        <label>Mot de passe
+            <input type="password" name="password" autocomplete="current-password" maxlength="200" required>
+        </label>
+        <button>Se connecter</button>
+    </form>
+    <p>Pas encore de compte ? <a href="{{ url_for('accounts.signup', suite=request.values.get('suite')) }}">Créez-en un</a></p>
+</div>
+{% endblock %}

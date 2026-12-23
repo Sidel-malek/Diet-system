@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}Ma semaine{% endblock %}
+{% macro slot_form(day, meal, action, label, what) %}
+<form method="POST" action="{{ url_for('space.set_meal') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="day" value="{{ day }}">
+    <input type="hidden" name="meal" value="{{ meal }}">
+    <button class="link" name="action" value="{{ action }}" aria-label="{{ label }} : {{ what }}">{{ label }}</button>
+</form>
+{% endmacro %}
+{% block content %}
+<div class="wrap">
+    <h1>Ma semaine</h1>
+    <nav class="week-nav" aria-label="Semaines">
+        <a href="{{ url_for('space.week', semaine=previous) }}">Précédente</a>
+        <strong>Semaine du {{ monday|date(year=False) }}</strong>
+        <a href="{{ url_for('space.week', semaine=following) }}">Suivante</a>
+    </nav>
+    <div class="week-actions">
+        {% if can_fill %}
+        <form method="POST" action="{{ url_for('space.fill_week') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="semaine" value="{{ monday }}">
+            <button>Remplir les repas vides</button>
+        </form>
+        {% endif %}
+        <a class="button quiet" href="{{ url_for('space.shopping', semaine=monday) }}">Liste de courses</a>
+    </div>
+    {% if target %}<p class="hint">Objectif : environ {{ target|nombre }} kcal par jour, avec une portion par repas.</p>{% endif %}
+    <ol class="week">
+        {% for entry in days %}
+        <li id="j{{ entry.day }}" {% if entry.day == today %}class="is-today"{% endif %}>
+            <h2>{{ entry.day|jour }}{% if entry.calories %} <span>{{ entry.calories|nombre }} kcal</span>{% endif %}</h2>
+            {% for meal, label in meals.items() %}
+            {% set recipe = entry.slots[meal] %}
+            {% set what = label ~ ', ' ~ entry.day|jour %}
+            <div class="slot">
+                <h3>{{ label }}</h3>
+                {% if recipe %}
+                <a href="{{ url_for('recipe_page', recipe_id=recipe.RecipeId) }}" lang="en">{{ recipe.Name|clean }}</a>
+                <p class="hint">{{ recipe.Calories|nombre }} kcal{% if recipe.CookTime|duree %}, {{ recipe.CookTime|duree }}{% endif %}</p>
+                <div class="slot-actions">{{ slot_form(entry.day, meal, 'autre', 'Autre idée', what) }}{{ slot_form(entry.day, meal, 'retirer', 'Retirer', what) }}</div>
+                {% else %}
+                <div class="slot-actions">{{ slot_form(entry.day, meal, 'autre', 'Proposer un repas', what) }}</div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </li>
+        {% endfor %}
+    </ol>
+</div>
+{% endblock %}

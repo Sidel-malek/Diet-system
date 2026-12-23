@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block title %}Mon espace{% endblock %}
+{% block content %}
+<div class="wrap">
+    <h1>Mon espace</h1>
+    {% if target %}
+    <p class="total"><strong>{{ target|nombre }} kcal</strong> par jour</p>
+    <p><a href="{{ url_for('diet_plan') }}">Modifier mon profil</a></p>
+    {% else %}
+    <p>Remplissez votre profil pour connaître vos besoins et recevoir des repas adaptés.</p>
+    <p><a class="button" href="{{ url_for('diet_plan') }}">Remplir mon profil</a></p>
+    {% endif %}
+
+    <div class="section-head">
+        <h2>Aujourd'hui</h2>
+        <a href="{{ url_for('space.week') }}">Voir ma semaine</a>
+    </div>
+    <dl class="today">
+        {% for meal, label in meals.items() %}
+        <div><dt>{{ label }}</dt>
+            <dd>{% if today.get(meal) %}<a href="{{ url_for('recipe_page', recipe_id=today[meal].RecipeId) }}" lang="en">{{ today[meal].Name|clean }}</a>{% else %}Rien de prévu{% endif %}</dd></div>
+        {% endfor %}
+    </dl>
+
+    <ul class="links">
+        <li><a href="{{ url_for('space.shopping') }}">Liste de courses</a><span>Pour les repas de la semaine</span></li>
+        <li><a href="{{ url_for('space.favorite_list') }}">Favoris</a><span>{{ favorite_count }} recette{{ 's' if favorite_count > 1 }}</span></li>
+        <li><a href="{{ url_for('space.weight') }}">Suivi du poids</a><span>{% if latest %}{{ latest.kg|nombre(1) }} kg le {{ latest.day|date }}{% else %}Aucun poids enregistré{% endif %}</span></li>
+        <li><a href="{{ url_for('accounts.settings') }}">Mon compte</a><span>Mot de passe, données, déconnexion</span></li>
+    </ul>
+</div>
+{% endblock %}

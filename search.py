@@ -36,6 +36,10 @@ _MEAL_POOLS = {'Breakfast': np.flatnonzero(_meals == 1), 'Dinner_Lunch': np.flat
 _POOL_MACROS = {name: _macros[rows] for name, rows in _MEAL_POOLS.items()}
 
 
+def exists(recipe_id):
+    return recipe_id is not None and bool((recipe_ids == recipe_id).any())
+
+
 def random_healthy(count):
     return np.random.choice(_healthy_ids, count, replace=False)
 

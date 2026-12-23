@@ -17,6 +17,28 @@
         <p class="badge badge-warn">À limiter{% if excess %} : riche en {{ excess|join(', ') }}{% endif %}</p>
         {% endif %}
     </header>
+    {% if g.user %}
+    <div class="recipe-actions">
+        <form method="POST" action="{{ url_for('space.set_favorite', recipe_id=recipe.RecipeId) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            {% if is_favorite %}<button class="quiet" name="action" value="retirer">Retirer des favoris</button>
+            {% else %}<button class="quiet" name="action" value="ajouter">Ajouter aux favoris</button>{% endif %}
+        </form>
+        <form class="plan-form" method="POST" action="{{ url_for('space.set_meal') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="recipe_id" value="{{ recipe.RecipeId }}">
+            <label><span class="visually-hidden">Jour</span>
+                <select name="day">{% for day in plan_days %}<option value="{{ day }}">{{ day|jour }}</option>{% endfor %}</select>
+            </label>
+            <label><span class="visually-hidden">Repas</span>
+                <select name="meal">{% for value, label in meals.items() %}<option value="{{ value }}" {% if value == 'midi' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            </label>
+            <button>Ajouter à ma semaine</button>
+        </form>
+    </div>
+    {% else %}
+    <p class="recipe-actions"><a href="{{ url_for('accounts.login', suite=request.path) }}">Connectez-vous</a> pour l'ajouter à vos favoris ou à votre semaine.</p>
+    {% endif %}
     <div class="recipe-body">
         <div>
             <section>

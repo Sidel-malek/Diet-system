@@ -14,13 +14,17 @@
         <div class="wrap">
             <a class="logo" href="{{ url_for('home') }}">Foody</a>
             <nav aria-label="Menu principal">
-                {% for endpoint, label in [('recipe_list', 'Recettes'), ('diet_plan', 'Mon programme'), ('analysis', 'Analyser')] %}
+                {% for endpoint, label in [('recipe_list', 'Recettes'), ('diet_plan', 'Mon programme'), ('analysis', 'Analyser')]
+                    + ([('space.week', 'Ma semaine'), ('space.home', 'Mon espace')] if g.user else [('accounts.login', 'Connexion')]) %}
                 <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
                 {% endfor %}
             </nav>
         </div>
     </header>
     <main id="contenu">
+        {% for message in get_flashed_messages() %}
+        <div class="wrap"><p class="notice notice-ok" role="status">{{ message }}</p></div>
+        {% endfor %}
         {% block content %}{% endblock %}
     </main>
     <footer class="site-footer">

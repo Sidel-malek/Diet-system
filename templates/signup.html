@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Créer un compte{% endblock %}
+{% block content %}
+<div class="wrap account">
+    <h1>Créer un compte</h1>
+    <p>Enregistrez vos favoris, planifiez vos repas et suivez votre poids.</p>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    <form class="panel stack" method="POST">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="suite" value="{{ request.values.get('suite', '') }}">
+        <label>Adresse e-mail
+            <input type="email" name="email" value="{{ email }}" autocomplete="email" maxlength="254" required>
+        </label>
+        <label>Mot de passe (10 caractères au moins)
+            <input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="200" required>
+        </label>
+        <label class="check"><input type="checkbox" name="consent" value="1" required>
+            <span>J'accepte que Foody enregistre mon profil et mon poids pour calculer mes repas. Je peux tout supprimer à tout moment.</span></label>
+        <button>Créer mon compte</button>
+    </form>
+    <p>Déjà inscrit ? <a href="{{ url_for('accounts.login', suite=request.values.get('suite')) }}">Connectez-vous</a></p>
+</div>
+{% endblock %}

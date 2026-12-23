@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Liste de courses{% endblock %}
+{% block content %}
+<div class="wrap">
+    <h1>Liste de courses</h1>
+    <p>Semaine du {{ monday|date }}. <a href="{{ url_for('space.week', semaine=monday) }}">Voir les repas</a></p>
+    {% if items %}
+    <p class="hint">Les quantités manquent dans notre base de recettes : ouvrez chaque recette pour les estimer.</p>
+    <form method="POST" data-autosave>
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="semaine" value="{{ monday }}">
+        <ul class="shopping">
+            {% for item, recipes in items.items() %}
+            <li><label class="check"><input type="checkbox" name="item" value="{{ item }}" {% if item in bought %}checked{% endif %}>
+                <span><strong>{{ item }}</strong>
+                <small lang="en">{% for recipe in recipes[:3] %}{{ recipe.Name|clean }}{{ ', ' if not loop.last }}{% endfor %}{% if recipes|length > 3 %} +{{ recipes|length - 3 }}{% endif %}</small></span></label></li>
+            {% endfor %}
+        </ul>
+        <button>Enregistrer</button>
+        <p class="hint" role="status" data-status></p>
+    </form>
+    <script src="{{ url_for('static', filename='autosave.js') }}" defer></script>
+    {% else %}
+    <p>Aucun repas prévu cette semaine, donc rien à acheter.</p>
+    <a class="button" href="{{ url_for('space.week', semaine=monday) }}">Planifier ma semaine</a>
+    {% endif %}
+</div>
+{% endblock %}

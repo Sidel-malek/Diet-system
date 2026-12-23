@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% from '_cards.html' import cards %}
+{% block title %}Favoris{% endblock %}
+{% block content %}
+<div class="wrap">
+    <h1>Favoris</h1>
+    {% if recipes %}
+    {{ cards(recipes) }}
+    {% else %}
+    <p>Vous n'avez pas encore de favori. Ouvrez une recette et choisissez « Ajouter aux favoris ».</p>
+    <a class="button" href="{{ url_for('recipe_list') }}">Chercher une recette</a>
+    {% endif %}
+</div>
+{% endblock %}

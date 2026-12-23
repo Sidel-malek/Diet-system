@@ -44,10 +44,15 @@
         </section>
         {% endfor %}
     </div>
+    <p class="next-step">
+        {% if g.user %}<a class="button" href="{{ url_for('space.week') }}">Planifier ma semaine</a>
+        {% else %}<a class="button" href="{{ url_for('accounts.signup') }}">Créer un compte</a> pour planifier votre semaine et suivre votre poids.{% endif %}
+    </p>
     <h2>Modifier mon profil</h2>
     {% endif %}
 
     <form class="panel" method="POST">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <div class="fields">
             {{ number('weight', 'Poids actuel (kg)', 30, 300) }}
             {{ number('goal_weight', 'Poids souhaité (kg)', 30, 300) }}
@@ -57,7 +62,7 @@
             {{ choice('activity', 'Activité physique', [('sedentary', 'Peu ou pas de sport'), ('light', '1 à 3 jours par semaine'), ('moderate', '3 à 5 jours par semaine'), ('active', '6 à 7 jours par semaine')]) }}
         </div>
         <button type="submit">Calculer mes besoins</button>
-        <p class="hint">Réservé aux adultes. Demandez d'abord un avis médical si vous êtes enceinte, malade ou si vous avez eu un trouble alimentaire. Vos données ne sont pas enregistrées.</p>
+        <p class="hint">Réservé aux adultes. Demandez d'abord un avis médical si vous êtes enceinte, malade ou si vous avez eu un trouble alimentaire. {% if g.user %}Votre profil et votre poids du jour sont enregistrés dans votre compte.{% else %}Sans compte, rien n'est enregistré.{% endif %}</p>
     </form>
 </div>
 {% endblock %}

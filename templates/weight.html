@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Suivi du poids{% endblock %}
+{% block content %}
+<div class="wrap">
+    <h1>Suivi du poids</h1>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    <form class="panel weight-form" method="POST">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>Date <input type="date" name="day" value="{{ today }}" max="{{ today }}" required></label>
+        <label>Poids (kg) <input type="number" name="weight" min="30" max="300" step="any" required></label>
+        <button>Enregistrer</button>
+    </form>
+
+    {% if history %}
+    {% set latest = history[-1] %}
+    {% set change = latest.kg - history[0].kg %}
+    <p class="total"><strong>{{ latest.kg|nombre(1) }} kg</strong> le {{ latest.day|date }}</p>
+    {% if history|length > 1 %}<p>{% if change|round(1) == 0 %}Stable{% else %}{{ '+' if change > 0 else '−' }}{{ change|abs|nombre(1) }} kg{% endif %} depuis le {{ history[0].day|date }}{% if goal %}. Objectif : {{ goal|nombre(1) }} kg{% endif %}.</p>{% endif %}
+
+    {% if chart %}
+    <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Évolution du poids, de {{ history[0].kg|nombre(1) }} à {{ latest.kg|nombre(1) }} kg. Détail dans le tableau.">
+        {% set right = chart.width - chart.right %}
+        {% for tick in chart.ticks %}
+        <line class="grid" x1="{{ chart.left }}" x2="{{ right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
+        <text x="{{ chart.left - 7 }}" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.kg|nombre }}</text>
+        {% endfor %}
+        {% if chart.goal_y %}
+        <line class="goal" x1="{{ chart.left }}" x2="{{ right }}" y1="{{ chart.goal_y }}" y2="{{ chart.goal_y }}"/>
+        <text x="{{ right + 5 }}" y="{{ chart.goal_y + 4 }}">Objectif</text>
+        {% endif %}
+        <polyline points="{% for point in chart.points %}{{ point.x }},{{ point.y }} {% endfor %}"/>
+        {% for point in chart.points %}
+        <g class="point"><circle class="hit" cx="{{ point.x }}" cy="{{ point.y }}" r="12"/><circle class="dot" cx="{{ point.x }}" cy="{{ point.y }}" r="{{ 4.5 if loop.last else 3 }}"/><title>{{ point.kg|nombre(1) }} kg, {{ point.day|date }}</title></g>
+        {% endfor %}
+        <text x="{{ chart.left }}" y="{{ chart.height - 8 }}">{{ chart.first|date }}</text>
+        <text x="{{ right }}" y="{{ chart.height - 8 }}" text-anchor="end">{{ chart.last|date }}</text>
+    </svg>
+    {% endif %}
+
+    <h2>Historique</h2>
+    <table class="nutrition history">
+        <thead><tr><th scope="col">Date</th><th scope="col">Poids</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+        <tbody>
+        {% for row in history|reverse %}
+            <tr><th scope="row">{{ row.day|date }}</th><td>{{ row.kg|nombre(1) }} kg</td>
+                <td><form method="POST"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="day" value="{{ row.day }}"><button class="link" name="action" value="retirer" aria-label="Retirer le poids du {{ row.day|date }}">Retirer</button></form></td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>Enregistrez un premier poids, puis revenez une fois par semaine : la courbe apparaît dès le deuxième.</p>
+    {% endif %}
+</div>
+{% endblock %}

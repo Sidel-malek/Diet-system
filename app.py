@@ -3,12 +3,17 @@ import html
 import math
 import os
 import re
+from datetime import timedelta
 
-from flask import Flask, abort, render_template, request
+from flask import Flask, abort, g, render_template, request
 
+import accounts
 import french
 import search
+import space
 from database import get_recipes  # also loads .env
+from nutrition import (MEAL_SHARES, calculate_daily_calories, calculate_macronutrients,
+                       parse_diet_form, recommend_meals)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY')
@@ -21,7 +26,10 @@ app.config.update(
     SESSION_COOKIE_SAMESITE='Lax',
     # Set COOKIE_SECURE=1 once the site is served over HTTPS.
     SESSION_COOKIE_SECURE=os.environ.get('COOKIE_SECURE') == '1',
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
+app.register_blueprint(accounts.bp)
+app.register_blueprint(space.bp)
 
 
 @app.after_request
@@ -31,6 +39,9 @@ def security_headers(response):
         "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
+    if g.get('user'):
+        # Personal pages must not stay in the cache of a shared computer
+        response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 
@@ -119,7 +130,7 @@ def recipe_page(recipe_id):
         quantities = []
         ingredients = list(dict.fromkeys(ingredients))
     return render_template(
-        'recipe.html', recipe=recipe, similar=others, ingredients=ingredients, quantities=quantities,
+        'recipe.html', recipe=recipe, **space.recipe_context(recipe_id), similar=others, ingredients=ingredients, quantities=quantities,
         instructions=parse_list(recipe['RecipeInstructions']),
         excess=[name for column, limit, name in EXCESS_LIMITS if recipe[column] > limit])
 
@@ -176,6 +187,11 @@ def not_found(_error):
                            message="Cette page n'existe pas ou n'existe plus."), 404
 
 
+@app.errorhandler(400)
+def bad_request(error):
+    return render_template('error.html', title='Demande non valide', message=error.description), 400
+
+
 @app.errorhandler(500)
 def server_error(_error):
     return render_template('error.html', title='Une erreur est survenue',
@@ -186,84 +202,18 @@ def server_error(_error):
 # Diet calculator
 # ---------------------------------------------------------------------------
 
-ACTIVITY_FACTORS = {
-    'sedentary': 1.2,
-    'light': 1.375,
-    'moderate': 1.55,
-    'active': 1.725,
-}
-MIN_CALORIES = {'male': 1500, 'female': 1200}
-MIN_HEALTHY_BMI = 18.5
-MEAL_SHARES = {'Petit-déjeuner': 0.25, 'Déjeuner': 0.40, 'Dîner': 0.35}
-
-
-def parse_diet_form(form):
-    """Validate the form. Raises ValueError with a message for the user."""
-    def number(name, label, low, high):
-        try:
-            value = float(form.get(name, '').replace(',', '.'))
-        except ValueError:
-            raise ValueError(f"{label} : entrez un nombre.") from None
-        if not low <= value <= high:  # also rejects nan
-            raise ValueError(f"{label} : entrez une valeur entre {low} et {high}.")
-        return value
-
-    weight = number('weight', 'Poids actuel (kg)', 30, 300)
-    height = number('height', 'Taille (cm)', 120, 230)
-    age = number('age', 'Âge', 18, 100)
-    goal_weight = number('goal_weight', 'Poids souhaité (kg)', 30, 300)
-    sex = form.get('sex')
-    if sex not in MIN_CALORIES:
-        raise ValueError("Choisissez un sexe.")
-    activity = form.get('activity')
-    if activity not in ACTIVITY_FACTORS:
-        raise ValueError("Choisissez un niveau d'activité.")
-
-    lowest_goal = MIN_HEALTHY_BMI * (height / 100) ** 2
-    if goal_weight < weight and goal_weight < lowest_goal:
-        raise ValueError(
-            f"Ce poids est trop bas pour votre taille : visez au moins {math.ceil(lowest_goal)} kg, "
-            "ou parlez-en à un professionnel de santé."
-        )
-    return weight, height, age, sex, activity, goal_weight
-
-
-def calculate_daily_calories(weight, height, age, sex, activity, goal_weight):
-    """Mifflin-St Jeor x activity, +/- 500 kcal, never below the minimum.
-
-    Returns (calories, whether the minimum was applied).
-    """
-    bmr = 10 * weight + 6.25 * height - 5 * age + (5 if sex == 'male' else -161)
-    calories = bmr * ACTIVITY_FACTORS[activity]
-    if goal_weight < weight:
-        calories -= 500
-    elif goal_weight > weight:
-        calories += 500
-    minimum = MIN_CALORIES[sex]
-    return max(calories, minimum), calories < minimum
-
-
-def calculate_macronutrients(calories):
-    """Grams of protein (15%), fat (25%) and carbohydrates (60%)."""
-    return calories * 0.15 / 4, calories * 0.25 / 9, calories * 0.60 / 4
-
-
-def recommend_meals(meal_type, calories, exclude=()):
-    """Recipes whose calories and macros are closest to the target."""
-    target = (calories, *calculate_macronutrients(calories))
-    return get_recipes(search.closest_meals(meal_type, target, exclude))
-
-
 @app.route('/programme', methods=['GET', 'POST'])
 def diet_plan():
     if request.method == 'GET':
-        return render_template('diet.html', form={})
+        return render_template('diet.html', form=space.saved_profile() if g.user else {})
 
     try:
         profile = parse_diet_form(request.form)
     except ValueError as error:
         return render_template('diet.html', form=request.form, error=str(error)), 400
 
+    if g.user:
+        space.save_profile(*profile)
     daily_calories, minimum_applied = calculate_daily_calories(*profile)
     protein, fat, carbs = calculate_macronutrients(daily_calories)
 
@@ -271,8 +221,7 @@ def diet_plan():
     used = []
     for name, share in MEAL_SHARES.items():
         calories = daily_calories * share
-        meal_type = 'Breakfast' if name == 'Petit-déjeuner' else 'Dinner_Lunch'
-        recipes = recommend_meals(meal_type, calories, exclude=used)
+        recipes = recommend_meals(name, calories, exclude=used)
         used += [recipe['RecipeId'] for recipe in recipes]
         meals.append({'name': name, 'calories': calories, 'recipes': recipes})
 
