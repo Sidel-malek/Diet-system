@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %} | Foody</title>
+    <meta name="description" content="{% block description %}Recettes, calories et repas adaptés à votre objectif.{% endblock %}">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥗</text></svg>">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <header class="site-header">
+        <div class="wrap">
+            <a class="logo" href="{{ url_for('home') }}">Foody</a>
+            <nav aria-label="Menu principal">
+                {% for endpoint, label in [('recipe_list', 'Recettes'), ('diet_plan', 'Mon programme'), ('analysis', 'Analyser')] %}
+                <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </nav>
+        </div>
+    </header>
+    <main id="contenu">
+        {% block content %}{% endblock %}
+    </main>
+    <footer class="site-footer">
+        <div class="wrap">
+            <p>Les calculs et estimations de Foody sont indicatifs. Ils ne remplacent pas l'avis d'un médecin ou d'un diététicien.</p>
+            <p>Les recettes sont en anglais, leur langue d'origine.</p>
+        </div>
+    </footer>
+</body>
+</html>

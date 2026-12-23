@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% from '_cards.html' import cards %}
+{% block title %}Analyser des ingrédients{% endblock %}
+{% block content %}
+<div class="wrap">
+    <h1>Analyser des ingrédients</h1>
+    <form class="panel narrow">
+        <label for="ingredients">Vos ingrédients, séparés par des virgules</label>
+        <textarea id="ingredients" name="ingredients" rows="3" maxlength="2000" required placeholder="poulet, riz, brocoli">{{ ingredients }}</textarea>
+        <button type="submit">Analyser</button>
+    </form>
+
+    {% if result %}
+    <section class="verdict verdict-{{ result.label }}">
+        <h2>{{ {'saine': 'Plutôt sain', 'peu-saine': 'Plutôt peu sain', 'incertain': 'Difficile à dire'}[result.label] }}</h2>
+        <p>Parmi les 50 recettes aux ingrédients les plus proches, {{ result.share }} % sont saines.</p>
+        <p class="hint">Estimation sans tenir compte des quantités, qui peuvent tout changer.</p>
+        <p>Pris en compte : {{ known|join(', ') }}.</p>
+        {% if unknown %}<p>Non reconnu, donc ignoré : {{ unknown|join(', ') }}.</p>{% endif %}
+    </section>
+    <section>
+        <h2>Recettes aux ingrédients proches</h2>
+        {{ cards(recipes) }}
+    </section>
+    {% elif unknown %}
+    <p class="notice" role="alert">Aucun ingrédient reconnu. Écrivez des ingrédients simples séparés par des virgules, par exemple : poulet, riz, brocoli.</p>
+    {% endif %}
+</div>
+{% endblock %}

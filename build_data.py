@@ -10,11 +10,13 @@ Creates:
 Run it once after installing, and again whenever the CSV changes.
 """
 import csv
+import html
 import re
 from collections import Counter
 
 import numpy as np
 
+import french
 from database import BASE_DIR, NUMBER_COLUMNS, engine, metadata, recipes
 
 CSV_PATH = BASE_DIR / 'data/cleaned_recipes_.csv'
@@ -40,17 +42,19 @@ MEAL_LIMITS = {
 # Categories labelled as breakfast/lunch/dinner that are not actually meals
 NOT_A_MEAL = {'Bar Cookie', 'Salad Dressings', 'Spaghetti Sauce',
               'Frozen Desserts', 'Desserts Fruit', 'Tarts'}
-# The dataset also contains recipes for animals
+# The dataset also contains recipes for animals: they are left out of the site
 PET_FOOD = re.compile(
     r"\b(?:dog|cat|pet|puppy|kitty) (?:food|treats?|biscuits?|cookies?)\b|\bfor (?:dogs|cats|pets)\b",
     re.IGNORECASE,
 )
-MEAL_CODES = {'Breakfast': 1, 'Dinner_Lunch': 2}  # 0 = never suggested in a diet
+MEAL_CODES = {'Breakfast': 1, 'Dinner_Lunch': 2}  # 0 = other
 
 
 def read_rows():
     with open(CSV_PATH, encoding='utf-8', newline='') as file:
         for row in csv.DictReader(file):
+            if PET_FOOD.search(row['Name']):
+                continue
             row['RecipeId'] = int(row['RecipeId'])
             for column in NUMBER_COLUMNS:
                 row[column] = float(row[column])
@@ -58,10 +62,18 @@ def read_rows():
 
 
 def meal_code(row):
-    if (row['RecipeCategory'] in NOT_A_MEAL or PET_FOOD.search(row['Name'])
+    """Meal the recipe can be suggested for in a diet, 0 for none."""
+    if (row['RecipeCategory'] in NOT_A_MEAL
             or any(row[column] > limit for column, limit in MEAL_LIMITS.items())):
         return 0
     return MEAL_CODES.get(row['MealType'], 0)
+
+
+def group_by_code(codes):
+    """Start of each code's group once sorted, and the order that sorts them."""
+    codes = np.array(codes)
+    starts = np.concatenate([[0], np.cumsum(np.bincount(codes))]).astype(np.int32)
+    return starts, np.argsort(codes, kind='stable')
 
 
 def build():
@@ -69,6 +81,8 @@ def build():
     categories, ingredient_lists, vocabulary = {}, {}, {}
     category_codes, list_codes = [], []
     token_codes, token_rows, token_counts, norms = [], [], [], []
+    meal_types, cook_minutes, ratings = [], [], []
+    words, word_codes, word_rows, word_in_name = {}, [], [], []
 
     # One transaction: if anything fails, the previous table is kept.
     with engine.begin() as connection:
@@ -95,6 +109,14 @@ def build():
                 token_codes.append(vocabulary.setdefault(token, len(vocabulary)))
                 token_rows.append(position)
                 token_counts.append(count)
+            meal_types.append(MEAL_CODES.get(row['MealType'], 0))
+            cook_minutes.append(french.minutes(row['CookTime']) or 0)
+            ratings.append(row['AggregatedRating'])
+            name_words = french.english_words(html.unescape(row['Name']))
+            for word in name_words | french.english_words(text):
+                word_codes.append(words.setdefault(word, len(words)))
+                word_rows.append(position)
+                word_in_name.append(word in name_words)
             norms.append(sum(count * count for count in counts.values()) ** 0.5)
         if batch:
             connection.execute(recipes.insert(), batch)
@@ -105,9 +127,9 @@ def build():
 
     # For each ingredient, the recipes that contain it:
     # ingredient_rows[ingredient_starts[k]:ingredient_starts[k + 1]]
-    token_codes = np.array(token_codes)
-    order = np.argsort(token_codes, kind='stable')
-    starts = np.concatenate([[0], np.cumsum(np.bincount(token_codes, minlength=len(vocabulary)))])
+    starts, order = group_by_code(token_codes)
+    # Same layout for the words of names and ingredients, used by the search box
+    word_starts, word_order = group_by_code(word_codes)
 
     np.savez_compressed(
         INDEX_PATH,
@@ -119,10 +141,17 @@ def build():
         categories=np.array(category_codes, dtype=np.int16),
         ingredient_lists=np.array(list_codes, dtype=np.int32),
         ingredient_names=np.array(list(vocabulary)),
-        ingredient_starts=starts.astype(np.int32),
+        ingredient_starts=starts,
         ingredient_rows=np.array(token_rows, dtype=np.int32)[order],
         ingredient_counts=np.array(token_counts, dtype=np.int16)[order],
         ingredient_norms=np.array(norms, dtype=np.float32),
+        meal_types=np.array(meal_types, dtype=np.int8),
+        minutes=np.array(cook_minutes, dtype=np.int32),
+        ratings=np.array(ratings, dtype=np.float32),
+        words=np.array(list(words)),
+        word_starts=word_starts,
+        word_rows=np.array(word_rows, dtype=np.int32)[word_order],
+        word_in_name=np.array(word_in_name)[word_order],
     )
     print(f"{len(ids)} recipes saved in {engine.url.render_as_string(hide_password=True)}")
     print(f"Index saved in {INDEX_PATH}")

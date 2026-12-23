@@ -1,0 +1,16 @@
+{% macro cards(recipes) %}
+<ul class="cards">
+    {% for recipe in recipes %}
+    <li class="card">
+        <h3 lang="en"><a href="{{ url_for('recipe_page', recipe_id=recipe.RecipeId) }}">{{ recipe.Name|clean }}</a></h3>
+        <p class="card-category">{{ recipe.RecipeCategory|categorie }}</p>
+        <p class="card-facts">
+            <strong>{{ recipe.Calories|nombre }} kcal</strong>
+            <span>{{ recipe.ProteinContent|nombre }} g de protéines</span>
+            {% if recipe.CookTime|duree %}<span>{{ recipe.CookTime|duree }}</span>{% endif %}
+        </p>
+        {% if recipe.HealthStatus == 'Healthy' %}<p class="badge">Recette saine</p>{% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}

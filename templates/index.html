@@ -1,122 +1,39 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <!-- Meta Tags -->
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Recipe Health Prediction</title>
-
-    <!-- Stylesheets -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <!-- Fonts -->
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap">
-</head>
-<body>
-    <!-- Navigation Bar -->
-    <nav class="navbar">
-        <div class="container">
-            <a href="/" class="logo">🍴 Foody</a>
+{% extends 'base.html' %}
+{% from '_cards.html' import cards %}
+{% block title %}Bien manger selon votre objectif{% endblock %}
+{% block content %}
+<section class="hero">
+    <div class="wrap">
+        <div class="hero-text">
+            <h1>Bien manger, selon votre objectif</h1>
+            <p>Cherchez parmi plus de 330 000 recettes avec leurs valeurs nutritionnelles.</p>
+            <form class="search" action="{{ url_for('recipe_list') }}" role="search">
+                <label class="visually-hidden" for="q">Rechercher une recette ou un ingrédient</label>
+                <input type="search" id="q" name="q" placeholder="poulet citron, soupe, lentilles">
+                <button type="submit">Rechercher</button>
+            </form>
         </div>
-    </nav>
-
-    <!-- Hero Section -->
-    <section id="hero" class="hero">
-        <div class="hero-content">
-            <h1>Enjoy <span class="highlight">Healthy Life</span> <br> Tasty Food</h1>
-            <p>There are people who can’t start their day without a healthy meal.</p>
-            <button class="cta-button" onclick="showRecipes()">Select Recipe</button>
+    </div>
+</section>
+<div class="wrap">
+    <section class="tools">
+        <div>
+            <h2>Mon programme</h2>
+            <p>Calculez vos besoins en calories et recevez des idées pour chaque repas de la journée.</p>
+            <a class="button" href="{{ url_for('diet_plan') }}">Calculer mes besoins</a>
         </div>
-    </section>
-
-    <!-- Button to Navigate to the Calculate Page -->
-    <section id="calculate-section" style="text-align: center; margin-top: 60px;">
-        <a href="/diet" class="cta-button" style="text-decoration: none;">Calculate Your Calories</a>
-    </section>
-
-    <!-- Recipe Selection Section -->
-    <section id="recipes-section" style="display: none;">
-        <h2>Select a Recipe</h2>
-        <div class="cards-container">
-            {% for recipe in recipes %}
-            <div class="card">
-                <div class="card-content">
-                    <h3>{{ recipe.Name|clean }}</h3>
-                    <p>Calories: {{ recipe.Calories }}</p>
-                    <form action="{{ url_for('recommend', recipe_id=recipe.RecipeId) }}">
-                        <button type="submit" class="card-button">View Recipe</button>
-                    </form>
-                </div>
-            </div>
-            {% endfor %}
+        <div>
+            <h2>Analyser des ingrédients</h2>
+            <p>Indiquez ce que vous cuisinez pour savoir si le plat a des chances d'être sain.</p>
+            <a class="button" href="{{ url_for('analysis') }}">Analyser un plat</a>
         </div>
     </section>
-
-    <!-- Recipe Health Prediction Section -->
-    <section class="health-prediction-section">
-        <h1 class="section-title">Recipe Health Prediction</h1>
-        <p class="section-description">Analyze the healthiness of a recipe by entering its ingredients below:</p>
-        <!-- Form for entering ingredients -->
-        <form action="/predict" method="post" class="prediction-form">
-            <label for="ingredients" class="form-label">Enter Ingredients:</label><br>
-            <textarea id="ingredients" name="ingredients" rows="4" cols="50" placeholder="e.g., chicken, rice, broccoli" maxlength="2000" required>{{ ingredients }}</textarea><br><br>
-            <button type="submit" class="cta-button">Predict</button>
-        </form>
-        
-        {% if error %}
-        <p class="form-error" role="alert">{{ error }}</p>
-        {% endif %}
-
-        <!-- Display prediction if available -->
-        {% if prediction %}
-        <div class="prediction-results">
-            <h2 class="prediction-text {{ {'Probably healthy': 'healthy', 'Probably unhealthy': 'unhealthy'}.get(prediction.label, 'moderate') }}">
-                {{ prediction.label }}
-            </h2>
-            <p>{{ prediction.share }}% of the 50 recipes with the most similar ingredients are healthy.
-               This is an estimate: quantities are not taken into account.</p>
-            {% if unknown %}
-            <p>Ignored (not recognised): {{ unknown|join(', ') }}</p>
-            {% endif %}
+    <section>
+        <div class="section-head">
+            <h2>Idées de recettes saines</h2>
+            <a href="{{ url_for('recipe_list', saine=1) }}">Voir toutes les recettes saines</a>
         </div>
-        {% endif %}
-    
-        <!-- Recipe details if available -->
-        {% if recipe_details %}
-        <div class="recipe-details">
-            <h3 class="recipe-title">Example Recipe with Similar Ingredients:</h3>
-            <ul class="recipe-info">
-                <li><strong>Name:</strong> {{ recipe_details['Name']|clean }}</li>
-                <li><strong>This recipe is:</strong> {{ recipe_details['HealthStatus'] }}</li>
-                <li><strong>Cook Time:</strong> {{ recipe_details['CookTime'] }}</li>
-                <li><strong>Category:</strong> {{ recipe_details['RecipeCategory'] }}</li>
-                <li><strong>Ingredients:</strong> {{ recipe_details['RecipeIngredientParts']|clean }}</li>
-                <li><strong>Quantities:</strong> {{ recipe_details['RecipeIngredientQuantities'] or 'Not specified' }}</li>
-                <li><strong>Ratings:</strong> {{ recipe_details['AggregatedRating'] }}</li>
-                <li><strong>Servings:</strong> {{ recipe_details['RecipeServings'] }}</li>
-                <li>
-                    <strong>Instructions:</strong>
-                    <ol class="instructions-list">
-                        {% for instruction in recipe_details['Instructions'] %}
-                        <li>{{ instruction|clean }}</li>
-                        {% endfor %}
-                    </ol>
-                </li>
-            </ul>
-        </div>
-        <form action="/next_recipe" method="post">
-            <button type="submit" class="cta-button">Other Recipe</button>
-        </form>
-        {% endif %}
-        
+        {{ cards(recipes) }}
     </section>
-
-    <!-- JavaScript -->
-    <script>
-        // Function to toggle recipe selection
-        function showRecipes() {
-            document.getElementById('hero').style.display = 'none';
-            document.getElementById('recipes-section').style.display = 'block';
-        }
-    </script>
-</body>
-</html>
+</div>
+{% endblock %}

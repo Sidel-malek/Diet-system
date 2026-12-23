@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% from '_cards.html' import cards %}
+{% block title %}{% if filters.q %}Recettes : {{ filters.q }}{% else %}Recettes{% endif %}{% endblock %}
+{% macro options(choices, current) %}
+{% for value, label in choices %}<option value="{{ value }}" {% if value|string == (current or '')|string %}selected{% endif %}>{{ label }}</option>{% endfor %}
+{% endmacro %}
+{% block content %}
+<div class="wrap">
+    <h1>Recettes</h1>
+    <form class="filters" role="search">
+        <div class="search">
+            <label class="visually-hidden" for="q">Rechercher une recette ou un ingrédient</label>
+            <input type="search" id="q" name="q" value="{{ filters.q }}" placeholder="poulet citron, soupe, lentilles">
+            <button type="submit">Rechercher</button>
+        </div>
+        <div class="filter-row">
+            <label>Repas
+                <select name="repas">{{ options([('', 'Tous'), ('petit-dejeuner', 'Petit-déjeuner'), ('repas', 'Déjeuner et dîner')], filters.repas) }}</select>
+            </label>
+            <label>Calories
+                <select name="calories">{{ options([('', 'Toutes'), (200, '200 kcal au plus'), (400, '400 kcal au plus'), (600, '600 kcal au plus'), (800, '800 kcal au plus')], filters.calories) }}</select>
+            </label>
+            <label>Temps
+                <select name="temps">{{ options([('', 'Peu importe'), (15, '15 min au plus'), (30, '30 min au plus'), (60, '1 h au plus')], filters.temps) }}</select>
+            </label>
+            <label>Trier par
+                <select name="tri">{{ options([('', 'Pertinence'), ('calories', 'Moins de calories'), ('proteines', 'Plus de protéines')], filters.tri) }}</select>
+            </label>
+            <label class="check"><input type="checkbox" name="saine" value="1" {% if filters.saine %}checked{% endif %}> Recettes saines</label>
+        </div>
+    </form>
+
+    {% if unknown %}
+    <p class="notice">Mot non reconnu : {{ unknown|join(', ') }}. Essayez un autre mot, en français ou en anglais.</p>
+    {% endif %}
+
+    {% if recipes %}
+    <p class="count">{{ total|nombre }} recette{{ 's' if total > 1 }}. Calories et protéines par portion.</p>
+    {{ cards(recipes) }}
+    <nav class="pages" aria-label="Pages de résultats">
+        {% if page > 1 %}<a class="button" href="{{ url_for('recipe_list', page=page - 1, **active_filters) }}">Page précédente</a>{% endif %}
+        <span>Page {{ page|nombre }} sur {{ pages|nombre }}</span>
+        {% if page < pages %}<a class="button" href="{{ url_for('recipe_list', page=page + 1, **active_filters) }}">Page suivante</a>{% endif %}
+    </nav>
+    {% else %}
+    <div class="empty">
+        <h2>Aucune recette trouvée</h2>
+        <p>Retirez un filtre ou cherchez avec moins de mots.</p>
+        <a class="button" href="{{ url_for('recipe_list') }}">Tout effacer</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

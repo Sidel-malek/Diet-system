@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as site  # noqa: E402
 import build_data  # noqa: E402
+import french  # noqa: E402
 import search  # noqa: E402
 from database import get_recipes  # noqa: E402
 
@@ -22,43 +23,96 @@ class SiteTest(unittest.TestCase):
     def setUp(self):
         self.client = site.app.test_client()
 
-    def predict(self, ingredients):
-        return self.client.post('/predict', data={'ingredients': ingredients})
-
     def diet(self, **changes):
-        return self.client.post('/diet', data={**PROFILE, **changes})
+        return self.client.post('/programme', data={**PROFILE, **changes})
 
-    def test_predict_works_before_visiting_home(self):
-        self.assertEqual(self.predict('chicken, rice').status_code, 200)
+    def analyse(self, ingredients):
+        return self.client.get('/analyse', query_string={'ingredients': ingredients}).text
 
-    def test_prediction_depends_on_ingredients(self):
-        self.assertIn('Probably healthy', self.predict('lettuce, tomatoes, cucumber').text)
-        self.assertIn('Probably unhealthy', self.predict('sugar, butter').text)
+    def search(self, *args, **filters):
+        ids, total, unknown, page = search.find_recipes(*args, **filters)
+        return get_recipes(ids), total, unknown, page
 
-    def test_spacing_and_case_do_not_matter(self):
-        self.assertEqual(site.split_ingredients('Chicken,rice ,\nBroccoli'),
-                         (['chicken', 'rice', 'broccoli'], []))
+    def test_pages(self):
+        for url in ('/', '/recettes', '/analyse', '/programme'):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('<html lang="fr">', page.text)
+        self.assertEqual(self.client.get('/recettes/99999999').status_code, 404)
+        self.assertIn('Page introuvable', self.client.get('/nimporte').text)
 
-    def test_unknown_ingredients_are_rejected(self):
-        for text in ('zzzz', '', ' , '):
-            self.assertEqual(self.predict(text).status_code, 400)
+    def test_every_translation_can_be_searched(self):
+        for typed in french.WORDS:
+            _, total, unknown, _ = self.search(typed)
+            self.assertEqual(unknown, [], typed)
+            self.assertGreater(total, 0, typed)
 
-    def test_next_recipe(self):
-        self.assertEqual(self.client.post('/next_recipe').status_code, 302)
-        self.predict('chicken, rice')
-        with self.client.session_transaction() as before:
-            expected = before['remaining_recipes'][1]
-        self.assertEqual(self.client.post('/next_recipe').status_code, 200)
-        with self.client.session_transaction() as after:
-            self.assertEqual(after['remaining_recipes'][0], expected)
+    def test_search_in_french(self):
+        recipes, total, unknown, _ = self.search('Poulet au citron')
+        self.assertGreater(total, 1000)
+        self.assertEqual(unknown, [])
+        for recipe in recipes:
+            text = f"{recipe['Name']} {recipe['RecipeIngredientParts']}".lower()
+            self.assertIn('chicken', text)
+            self.assertIn('lemon', text)
+        self.assertEqual(self.search('pommes de terre')[1], self.search('potatoes')[1])
+        self.assertEqual(self.search('soupe à l’oignon')[2], [])
 
-    def test_recipe_is_not_recommended_to_itself(self):
-        recipe = get_recipes(search.recipe_ids[:1])[0]
-        page = self.client.get(f"/recommend/{recipe['RecipeId']}")
-        self.assertEqual(page.status_code, 200)
-        self.assertEqual(page.text.count(f"<h3>{recipe['Name']}</h3>"), 1)
-        self.assertEqual(page.text.count('class="recipe-card"'), 10)
-        self.assertEqual(self.client.get('/recommend/99999999').status_code, 404)
+    def test_unknown_words(self):
+        self.assertEqual(self.search('xyzzy')[1:3], (0, ['xyzzy']))
+        self.assertEqual(self.search('xyzzy poulet')[2], ['xyzzy'])
+        self.assertIn('Aucune recette trouvée', self.client.get('/recettes?q=xyzzy').text)
+
+    def test_filters(self):
+        recipes, _, _, _ = self.search('poulet', meal='repas', max_calories=300, max_minutes=30, only_healthy=True)
+        self.assertEqual(len(recipes), 24)
+        for recipe in recipes:
+            self.assertEqual(recipe['MealType'], 'Dinner_Lunch')
+            self.assertLessEqual(recipe['Calories'], 300)
+            self.assertLessEqual(french.minutes(recipe['CookTime']), 30)
+            self.assertEqual(recipe['HealthStatus'], 'Healthy')
+
+    def test_sort_and_pages(self):
+        first, total, _, _ = self.search('poulet', sort='calories')
+        second = self.search('poulet', sort='calories', page=2)[0]
+        calories = [recipe['Calories'] for recipe in first + second]
+        self.assertEqual(calories, sorted(calories))
+        self.assertEqual(self.search('poulet', page=10 ** 9)[3], -(-total // 24))
+        self.assertEqual(self.search('poulet', page=-5)[3], 1)
+
+    def test_filters_are_kept_in_page_links(self):
+        page = self.client.get('/recettes?q=poulet&calories=400&saine=1').text
+        self.assertIn('/recettes?page=2&amp;q=poulet&amp;calories=400&amp;saine=1', page)
+
+    def test_recipe_page(self):
+        recipe_id = int(search.recipe_ids[0])
+        page = self.client.get(f'/recettes/{recipe_id}').text
+        self.assertIn('blueberries', page)
+        self.assertIn('À limiter : riche en sucres<', page)
+        self.assertEqual(page.count('class="card"'), 6)
+        self.assertNotIn(recipe_id, search.similar_recipes(recipe_id))
+
+    def test_analysis_depends_on_ingredients(self):
+        self.assertIn('Plutôt sain<', self.analyse('laitue, tomates, concombre'))
+        self.assertIn('Plutôt peu sain<', self.analyse('sucre, beurre'))
+
+    def test_ingredients_in_french_or_english(self):
+        known, unknown = site.split_ingredients('Œufs,riz ,\nBroccoli, huile d’olive, zzzz')
+        self.assertEqual(list(known.values()), ['eggs', 'rice', 'broccoli', 'olive oil'])
+        self.assertEqual(unknown, ['zzzz'])
+        for name in french.GENERIC_INGREDIENTS.values():
+            self.assertIn(name, search.vocabulary)
+        self.assertIn('Aucun ingrédient reconnu', self.analyse('zzzz'))
+
+    def test_typed_text_is_escaped(self):
+        for url in ('/recettes?q=<script>x', '/analyse?ingredients=<script>x'):
+            self.assertNotIn('<script>', self.client.get(url).text)
+
+    def test_french_formats(self):
+        self.assertEqual(french.minutes('1 hour, 5 minutes'), 65)
+        self.assertIsNone(french.minutes('unknown'))
+        self.assertEqual(french.duration('1 hour, 5 minutes'), '1\u00a0h 5\u00a0min')
+        self.assertEqual(site.french_number(1234.56, 1), '1\u202f234,6')
 
     def test_calories(self):
         # BMR = 800 + 1093.75 - 150 + 5 = 1748.75
@@ -75,17 +129,20 @@ class SiteTest(unittest.TestCase):
                 for column, wanted in zip(build_data.MACRO_COLUMNS, target):
                     self.assertLess(abs(recipe[column] - wanted) / wanted, 0.25, (calories, column))
 
-    def test_no_pet_food_in_meals(self):
-        row = dict.fromkeys(build_data.MEAL_LIMITS, 0)
-        row.update(Name='Homemade Dog Food', RecipeCategory='Meat', MealType='Dinner_Lunch')
-        self.assertEqual(build_data.meal_code(row), 0)
-        self.assertEqual(build_data.meal_code({**row, 'Name': 'Chicago Hot Dog'}), 2)
+    def test_no_pet_food(self):
+        self.assertTrue(build_data.PET_FOOD.search('Homemade Dog Food'))
+        self.assertFalse(build_data.PET_FOOD.search('Chicago Hot Dog'))
+        for recipe in self.search('dog food')[0]:
+            self.assertNotIn('dog food', recipe['Name'].lower())
 
     def test_diet_page(self):
-        self.assertEqual(self.client.get('/diet').status_code, 200)
+        self.assertEqual(self.client.get('/programme').status_code, 200)
         page = self.diet()
         self.assertEqual(page.status_code, 200)
-        self.assertEqual(page.text.count(' g of carbohydrates'), 15)
+        self.assertEqual(page.text.count(' g de protéines</span>'), 15)
+
+    def test_decimal_comma(self):
+        self.assertEqual(self.diet(weight='80,5').status_code, 200)
 
     def test_invalid_profiles_are_rejected(self):
         for change in (dict(weight='abc'), dict(weight='nan'), dict(weight='-5'), dict(height='1'),

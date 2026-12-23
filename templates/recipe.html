@@ -1,0 +1,59 @@
+{% extends 'base.html' %}
+{% from '_cards.html' import cards %}
+{% block title %}{{ recipe.Name|clean }}{% endblock %}
+{% block content %}
+<article class="wrap recipe">
+    <header>
+        <h1 lang="en">{{ recipe.Name|clean }}</h1>
+        <p class="recipe-facts">
+            <span>{{ recipe.RecipeCategory|categorie }}</span>
+            {% if recipe.CookTime|duree %}<span>Cuisson : {{ recipe.CookTime|duree }}</span>{% endif %}
+            <span>{{ recipe.RecipeServings|nombre }} portion{{ 's' if recipe.RecipeServings > 1 }}</span>
+            <span>Note : {{ recipe.AggregatedRating|nombre(1) }} sur 5</span>
+        </p>
+        {% if recipe.HealthStatus == 'Healthy' %}
+        <p class="badge">Recette saine</p>
+        {% else %}
+        <p class="badge badge-warn">À limiter{% if excess %} : riche en {{ excess|join(', ') }}{% endif %}</p>
+        {% endif %}
+    </header>
+    <div class="recipe-body">
+        <div>
+            <section>
+                <h2>Ingrédients</h2>
+                <ul class="ingredients">
+                    {% for ingredient in ingredients %}
+                    <li>{% if quantities %}<strong>{{ quantities[loop.index0]|clean }}</strong> {% endif %}<span lang="en">{{ ingredient|clean }}</span></li>
+                    {% endfor %}
+                </ul>
+                <p class="hint">{% if quantities %}Les unités ne sont pas indiquées dans notre base de recettes.{% else %}Les quantités ne sont pas disponibles pour cette recette.{% endif %}</p>
+            </section>
+            <section>
+                <h2>Préparation</h2>
+                {% if instructions %}
+                <ol class="steps" lang="en">
+                    {% for instruction in instructions %}<li>{{ instruction|clean }}</li>{% endfor %}
+                </ol>
+                {% else %}
+                <p>La préparation n'est pas disponible pour cette recette.</p>
+                {% endif %}
+            </section>
+        </div>
+        <aside>
+            <table class="nutrition">
+                <caption>Par portion</caption>
+                <tbody>
+                    <tr class="main"><th scope="row">Calories</th><td>{{ recipe.Calories|nombre }} kcal</td></tr>
+                    {% for label, column, unit in [('Protéines', 'ProteinContent', 'g'), ('Glucides', 'CarbohydrateContent', 'g'), ('dont sucres', 'SugarContent', 'g'), ('Lipides', 'FatContent', 'g'), ('dont saturés', 'SaturatedFatContent', 'g'), ('Fibres', 'FiberContent', 'g'), ('Cholestérol', 'CholesterolContent', 'mg'), ('Sodium', 'SodiumContent', 'mg')] %}
+                    <tr {% if label.startswith('dont') %}class="sub"{% endif %}><th scope="row">{{ label }}</th><td>{{ recipe[column]|nombre(1 if unit == 'g' else 0) }} {{ unit }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </aside>
+    </div>
+    <section>
+        <h2>Recettes proches</h2>
+        {{ cards(similar) }}
+    </section>
+</article>
+{% endblock %}
